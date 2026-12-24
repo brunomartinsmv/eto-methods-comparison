@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
 ### Added
 
 - New sites are read from CSV (`reader.format: csv`). `data/raw/Evapo.xlsx` remains the reproduction workbook for Manaus, Piracicaba, and Petrolina.
@@ -154,7 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Standardized output naming conventions.
 - Moved historical notebook-era outputs under legacy directories.
 
-[Unreleased]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/brunomartinsmv/eto-methods-comparison/compare/v1.0.2...v2.0.0
