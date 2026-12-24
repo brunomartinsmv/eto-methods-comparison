@@ -30,7 +30,7 @@ packaging==26.2
 pandas==3.0.3
 parso==0.8.7
 pexpect==4.9.0
-pillow==12.3.0
+pillow==13.0.0
 platformdirs==4.10.0
 pluggy==1.6.0
 prompt_toolkit==3.0.52
@@ -49,7 +49,7 @@ rpds-py==2026.5.1
 ruff==0.13.3
 six==1.17.0
 stack-data==0.6.3
-tornado==6.5.9
+tornado==6.6.2
 traitlets==5.15.1
 typing_extensions==4.15.0
 wcwidth==0.8.1
