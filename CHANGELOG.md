@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Migrated `pyproject.toml` license metadata to PEP 639 (`setuptools>=77.0.3`, `license = "MIT"`, `license-files = ["LICENSE"]`) and removed the deprecated license Trove classifier.
 - Documented that a lower test RMSE against calculated Penman-Monteith is not a lysimeter validation.
 
 ### Removed
