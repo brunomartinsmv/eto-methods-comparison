@@ -8,7 +8,7 @@ on:
       tag:
         description: Git tag to publish on Zenodo
         required: true
-        default: v2.2.0
+        default: v2.3.0
 
 permissions:
   contents: read
