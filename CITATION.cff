@@ -8,7 +8,7 @@ authors:
     affiliation: Universidade Federal do Mato Grosso
 repository-code: "https://github.com/brunomartinsmv/eto-methods-comparison"
 url: "https://github.com/brunomartinsmv/eto-methods-comparison"
-doi: 10.5281/zenodo.21341983
+doi: 10.5281/zenodo.18615049
 version: "2.3.0"
 date-released: "2026-12-24"
 license: MIT
@@ -30,7 +30,7 @@ preferred-citation:
     - family-names: Martins Mendes Vieira
       given-names: Bruno
       affiliation: Universidade Federal do Mato Grosso
-  doi: 10.5281/zenodo.21341983
+  doi: 10.5281/zenodo.18615049
   repository-code: "https://github.com/brunomartinsmv/eto-methods-comparison"
   url: "https://github.com/brunomartinsmv/eto-methods-comparison"
   date-released: "2026-12-24"
