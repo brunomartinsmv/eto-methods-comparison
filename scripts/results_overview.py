@@ -52,8 +52,14 @@ def main() -> None:
             if "envelope_days_outside" in report.columns
             else 0
         )
+        non_finite = (
+            pd.to_numeric(report["non_finite_values"], errors="coerce").fillna(0)
+            if "non_finite_values" in report.columns
+            else 0
+        )
         flagged = report.loc[
             (report["missing_values"] > 0)
+            | (non_finite > 0)
             | (report["interpolated_values"] > 0)
             | (report["physical_limit_violations"] > 0)
             | report["missing_dates"].fillna("").ne("")

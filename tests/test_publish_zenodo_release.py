@@ -110,3 +110,24 @@ def test_publish_release_dry_run_skips_publish(monkeypatch: pytest.MonkeyPatch, 
 def test_main_missing_token_returns_error(capsys: pytest.CaptureFixture[str]) -> None:
     assert zenodo.main(["--tag", "v2.0.0", "--token", ""]) == 1
     assert "Missing Zenodo token" in capsys.readouterr().err
+
+
+def test_publish_release_validates_metadata_before_creating_draft(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(zenodo, "_request", lambda method, url, **_kw: calls.append((method, url)))
+    zenodo_json = tmp_path / ".zenodo.json"
+    changelog = tmp_path / "CHANGELOG.md"
+    zenodo_json.write_text(json.dumps({"description": "Desc", "license": "mit"}), encoding="utf-8")
+    changelog.write_text("## [1.0.0] - 2026-02-11\n", encoding="utf-8")
+
+    with pytest.raises(zenodo.ZenodoError, match="No CHANGELOG entry found"):
+        zenodo.publish_release(
+            tag="v9.9.9",
+            deposition_id="21341983",
+            token="token",
+            zenodo_path=zenodo_json,
+            changelog_path=changelog,
+        )
+    assert calls == []

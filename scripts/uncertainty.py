@@ -6,16 +6,13 @@ import numpy as np
 import pandas as pd
 
 from . import metrics
+from .config import BOOTSTRAP_IID, BOOTSTRAP_MOVING_BLOCK, normalize_bootstrap_scheme
 
 METRICS_FOR_INTERVALS = {
     "rmse": metrics.rmse,
     "mae": metrics.mae,
     "mbe": metrics.mbe,
 }
-
-BOOTSTRAP_IID = "iid"
-BOOTSTRAP_MOVING_BLOCK = "moving_block"
-BOOTSTRAP_SCHEMES = (BOOTSTRAP_IID, BOOTSTRAP_MOVING_BLOCK)
 
 INTERVAL_COLUMNS = [
     "method",
@@ -36,14 +33,6 @@ def _paired_arrays(df: pd.DataFrame, ref_col: str, method_col: str) -> tuple[np.
     series = df[method_col].to_numpy(dtype=float)
     mask = np.isfinite(ref) & np.isfinite(series)
     return ref[mask], series[mask]
-
-
-def normalize_bootstrap_scheme(scheme: str) -> str:
-    """Return ``iid`` or ``moving_block``."""
-    key = str(scheme).strip().lower().replace("-", "_")
-    if key not in BOOTSTRAP_SCHEMES:
-        raise ValueError("bootstrap scheme must be 'iid' or 'moving_block'")
-    return key
 
 
 def _resample_indices(
@@ -146,14 +135,19 @@ def seasonal_error_metrics(
         rows.extend(_error_rows(group, ref_col, method_cols, "month", month, rainfall_col))
 
     if rainfall_col in work.columns:
-        monthly_rain = work.groupby("month", sort=True)[rainfall_col].sum()
-        threshold = monthly_rain.median()
-        season_by_month = {
-            month: "wet" if rain >= threshold else "dry" for month, rain in monthly_rain.items()
-        }
-        work["rainfall_season"] = work["month"].map(season_by_month)
-        for season, group in work.groupby("rainfall_season", sort=True):
-            rows.extend(_error_rows(group, ref_col, method_cols, "rainfall_season", season, rainfall_col))
+        monthly_rain = work.groupby("month", sort=True)[rainfall_col].sum(min_count=1)
+        valid_monthly_rain = monthly_rain.dropna()
+        if not valid_monthly_rain.empty:
+            threshold = valid_monthly_rain.median()
+            season_by_month = {
+                month: "wet" if rain >= threshold else "dry"
+                for month, rain in valid_monthly_rain.items()
+            }
+            work["rainfall_season"] = work["month"].map(season_by_month)
+            for season, group in work.groupby("rainfall_season", sort=True):
+                rows.extend(
+                    _error_rows(group, ref_col, method_cols, "rainfall_season", season, rainfall_col)
+                )
 
     return pd.DataFrame(
         rows,
@@ -170,7 +164,9 @@ def _error_rows(
     rainfall_col: str,
 ) -> list[dict[str, object]]:
     rows = []
-    rain_mm = float(df[rainfall_col].sum()) if rainfall_col in df.columns else float("nan")
+    rain_mm = (
+        float(df[rainfall_col].sum(min_count=1)) if rainfall_col in df.columns else float("nan")
+    )
     for method_col in method_cols:
         ref, series = _paired_arrays(df, ref_col, method_col)
         if len(ref) == 0:
@@ -209,6 +205,7 @@ def bias_by_eto_bin(
     ranks = valid_ref.rank(method="first")
     bin_labels = pd.qcut(ranks, q=n_bins, labels=False, duplicates="drop") + 1
     binned = df.loc[valid_ref.index].copy()
+    binned[ref_col] = valid_ref
     binned["eto_bin"] = bin_labels.astype("Int64")
 
     for method_col in method_cols:

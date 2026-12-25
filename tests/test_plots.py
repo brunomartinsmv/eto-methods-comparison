@@ -39,7 +39,6 @@ def test_plots_command_writes_expected_figures_in_temporary_directory(
     results_dir.mkdir()
     _minimal_eto_frame().to_csv(cleaned_dir / "manaus_daily.csv", index=False)
 
-    monkeypatch.setattr(cli, "OUTPUTS_FIGURES", figures_dir)
     monkeypatch.setattr("scripts.eto_io.OUTPUTS_RESULTS", results_dir)
 
     args = argparse.Namespace(
@@ -74,7 +73,17 @@ def test_plots_command_writes_expected_figures_in_temporary_directory(
         assert path.stat().st_size > 0
 
 
-def test_plot_taylor_uses_paired_finite_values(tmp_path: Path) -> None:
+def test_plot_taylor_uses_paired_finite_values(tmp_path: Path, monkeypatch) -> None:
+    from matplotlib.figure import Figure
+
+    captured = []
+    original_savefig = Figure.savefig
+
+    def capture_savefig(self, *args, **kwargs):
+        captured.append(self)
+        return original_savefig(self, *args, **kwargs)
+
+    monkeypatch.setattr(Figure, "savefig", capture_savefig)
     frame = pd.DataFrame(
         {
             REFERENCE_COLUMN: [1.0, np.nan, 3.0],
@@ -87,6 +96,14 @@ def test_plot_taylor_uses_paired_finite_values(tmp_path: Path) -> None:
 
     assert output_path.is_file()
     assert output_path.stat().st_size > 0
+    ax = captured[0].axes[0]
+    expected_ref_std = float(np.std([1.0, 3.0], ddof=1))
+    expected_method_std = float(np.std([1.2, 3.1], ddof=1))
+    expected_theta = float(np.arccos(np.clip(np.corrcoef([1.0, 3.0], [1.2, 3.1])[0, 1], -1.0, 1.0)))
+    np.testing.assert_allclose(ax.lines[0].get_xdata(), [0.0])
+    np.testing.assert_allclose(ax.lines[0].get_ydata(), [expected_ref_std])
+    np.testing.assert_allclose(ax.lines[1].get_xdata(), [expected_theta])
+    np.testing.assert_allclose(ax.lines[1].get_ydata(), [expected_method_std])
 
 
 def test_plot_taylor_skips_method_with_fewer_than_two_finite_pairs(

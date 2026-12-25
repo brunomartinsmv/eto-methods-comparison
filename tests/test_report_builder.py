@@ -31,9 +31,6 @@ def test_build_site_report_markdown_includes_rankings(tmp_path, monkeypatch) -> 
         }
     ).to_csv(reports / "manaus_method_feasibility.csv", index=False)
 
-    monkeypatch.setattr(report_builder, "OUTPUTS_REPORTS", reports)
-    monkeypatch.setattr(report_builder, "OUTPUTS_TABLES", tables)
-    monkeypatch.setattr(report_builder, "OUTPUTS_FIGURES", figures)
     monkeypatch.setattr(report_builder, "SITES", {"manaus": {"lat": -3.1, "country": "Brazil"}})
 
     text = report_builder.build_site_report_markdown(
@@ -44,7 +41,7 @@ def test_build_site_report_markdown_includes_rankings(tmp_path, monkeypatch) -> 
     assert "Latitude" in text
 
 
-def test_build_site_report_markdown_includes_all_quality_rows(tmp_path, monkeypatch) -> None:
+def test_build_site_report_markdown_includes_all_quality_rows(tmp_path) -> None:
     reports = tmp_path / "reports"
     tables = tmp_path / "tables"
     figures = tmp_path / "figures"
@@ -55,9 +52,6 @@ def test_build_site_report_markdown_includes_all_quality_rows(tmp_path, monkeypa
     pd.DataFrame({"variable": variables, "stage": ["computed_et0"] * len(variables)}).to_csv(
         reports / "manaus_data_quality.csv", index=False
     )
-    monkeypatch.setattr(report_builder, "OUTPUTS_REPORTS", reports)
-    monkeypatch.setattr(report_builder, "OUTPUTS_TABLES", tables)
-    monkeypatch.setattr(report_builder, "OUTPUTS_FIGURES", figures)
 
     text = report_builder.build_site_report_markdown(
         "manaus", reports_dir=reports, tables_dir=tables, figures_dir=figures
@@ -128,3 +122,63 @@ def test_build_figures_gallery_lists_pngs(tmp_path) -> None:
     html_text = report_builder.build_figures_gallery_html("manaus", figures_dir=tmp_path)
     assert "manaus_daily_taylor.png" in html_text
     assert "daily_taylor" in html_text
+
+
+def test_reports_reflect_non_composite_selection_rule_booleans_and_badges(tmp_path) -> None:
+    reports = tmp_path / "reports"
+    tables = tmp_path / "tables"
+    figures = tmp_path / "figures"
+    output = tmp_path / "custom_out"
+    reports.mkdir()
+    tables.mkdir()
+    figures.mkdir()
+
+    pd.DataFrame(
+        {
+            "site": ["manaus"],
+            "scale": ["daily"],
+            "rank": [1],
+            "selection_rule": ["rmse"],
+            "method": ["et_turc"],
+            "rmse": [0.5],
+            "classification": ["Excellent"],
+        }
+    ).to_csv(tables / "summary_rankings.csv", index=False)
+    pd.DataFrame({"variable": ["tmed_c"], "source_present": [True]}).to_csv(
+        reports / "manaus_data_quality.csv", index=False
+    )
+    pd.DataFrame(
+        {
+            "method_name": ["Thornthwaite"],
+            "column": ["et_thornthwaite"],
+            "status": ["precomputed_only"],
+            "required_columns": ["spreadsheet column"],
+            "missing_columns": [""],
+            "valid_day_fraction": [1.0],
+            "reason": ["attached from input"],
+        }
+    ).to_csv(reports / "manaus_method_feasibility.csv", index=False)
+
+    md_path, html_path = report_builder.write_site_report(
+        "manaus", output, reports_dir=reports, tables_dir=tables, figures_dir=figures
+    )
+    md_text = md_path.read_text(encoding="utf-8")
+    html_text = html_path.read_text(encoding="utf-8")
+    feas_html = (output / "manaus_method_feasibility.html").read_text(encoding="utf-8")
+    rankings_html = report_builder.build_rankings_html(tables_dir=tables, sites=["manaus"])
+    index_html = report_builder.build_index_html(
+        ["manaus"], reports_dir=reports, tables_dir=tables, figures_dir=figures
+    )
+
+    assert "rmse rank" in md_text.lower()
+    assert "composite rank" not in md_text.lower()
+    assert "rmse rank" in html_text.lower()
+    assert "composite rank" not in html_text.lower()
+    assert "by rmse" in rankings_html.lower()
+    assert "composite" not in rankings_html.lower()
+    assert "rmse method rankings" in index_html.lower()
+    assert "| True |" in md_text
+    assert "<td>True</td>" in html_text
+    assert "badge-precomputed-only" in html_text
+    assert "badge-precomputed-only" in feas_html
+    assert "Thornthwaite" in feas_html

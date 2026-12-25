@@ -52,3 +52,22 @@ def test_read_evapo_sheet_renames_columns_drops_unnamed_columns_and_parses_day_o
     assert result["tmax_c"].tolist() == [31.0, 32.0]
     assert result["tmin_c"].tolist() == [21.0, 22.0]
     assert result["et_penman_monteith"].tolist() == [4.1, 4.2]
+
+
+def test_parse_date_series_handles_day_of_month_rollover_and_mixed_iso() -> None:
+    import pytest
+
+    from scripts.io import _parse_date_series
+
+    rollover = pd.Series([*range(1, 32), 1, 2])
+    with pytest.warns(UserWarning, match="month rollover"):
+        parsed_rollover = _parse_date_series(rollover, year=2024)
+    assert parsed_rollover.iloc[0] == pd.Timestamp("2024-01-01")
+    assert parsed_rollover.iloc[30] == pd.Timestamp("2024-01-31")
+    assert parsed_rollover.iloc[31] == pd.Timestamp("2024-02-01")
+    assert parsed_rollover.iloc[32] == pd.Timestamp("2024-02-02")
+
+    mixed = pd.Series(["2024-01-01", "2024-01-02", 5])
+    parsed_mixed = _parse_date_series(mixed, year=2024)
+    assert parsed_mixed.iloc[0] == pd.Timestamp("2024-01-01")
+    assert parsed_mixed.iloc[1] == pd.Timestamp("2024-01-02")

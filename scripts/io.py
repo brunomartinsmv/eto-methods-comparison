@@ -77,13 +77,22 @@ def resolve_reader_config(site_meta: dict, default_input: Path) -> ReaderConfig:
 
 
 def _parse_date_series(series: pd.Series, year: int) -> pd.Series:
+    non_null = series.dropna()
     numeric = pd.to_numeric(series, errors="coerce")
-    if numeric.notna().any() and numeric.max() <= 366 and numeric.min() >= 1:
-        return pd.to_datetime(f"{year}-01-01") + pd.to_timedelta(numeric - 1, unit="D")
+    all_numeric = not non_null.empty and numeric.loc[non_null.index].notna().all()
+    is_day_of_month_rollover = False
+    if all_numeric and numeric.max() <= 366 and numeric.min() >= 1:
+        numeric_non_null = numeric.loc[non_null.index]
+        is_day_of_month_rollover = (
+            numeric_non_null.max() <= 31 and (numeric_non_null.diff() < 0).any()
+        )
+        if not is_day_of_month_rollover:
+            return pd.to_datetime(f"{year}-01-01") + pd.to_timedelta(numeric - 1, unit="D")
 
-    parsed = pd.to_datetime(series, errors="coerce")
-    if parsed.notna().sum() > len(series) * 0.5:
-        return parsed
+    if not is_day_of_month_rollover:
+        parsed = pd.to_datetime(series, errors="coerce")
+        if parsed.notna().sum() > len(series) * 0.5:
+            return parsed
 
     warnings.warn(
         "Date parsing fell back to day-of-month heuristics with implicit month rollover; "

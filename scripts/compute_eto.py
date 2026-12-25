@@ -26,12 +26,8 @@ __all__ = [
     "ComputeEtoReport",
     "MethodSkip",
     "PrecomputedComparison",
-    "actual_vapor_pressure_kpa",
     "compute_daily_eto",
     "compute_selected_methods",
-    "psychrometric_constant_kpa_c",
-    "saturation_vapor_pressure_kpa",
-    "vapor_pressure_slope_kpa_c",
 ]
 
 
@@ -176,6 +172,14 @@ def compute_daily_eto(
     wind_2m = _wind_for_pm(df, site_meta) if "wind_mean_ms" in df.columns else None
 
     missing = _missing_columns(df, ["tmed_c", "rad_net_mj_m2_d", "wind_mean_ms"])
+    has_humidity = "rh_mean_pct" in df.columns or {
+        "rh_min_pct",
+        "rh_max_pct",
+        "tmin_c",
+        "tmax_c",
+    } <= set(df.columns)
+    if not has_humidity:
+        missing.append("rh_mean_pct or (rh_min_pct, rh_max_pct, tmin_c, tmax_c)")
     if not missing:
         delta = vapor_pressure_slope_kpa_c(df["tmed_c"])
         es = saturation_vapor_pressure_kpa(df["tmed_c"])

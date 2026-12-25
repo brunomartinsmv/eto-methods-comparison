@@ -43,40 +43,6 @@ METHOD_REQUIRED_COLUMNS: dict[str, list[str]] = {
     "et_priestley_taylor": ["tmed_c", "rad_net_mj_m2_d"],
 }
 
-HUMIDITY_GROUPS = (
-    {"rh_mean_pct"},
-    {"rh_min_pct", "rh_max_pct", "tmin_c", "tmax_c"},
-)
-
-
-def _dataframe_to_markdown(df: pd.DataFrame, *, columns: list[str] | None = None) -> str:
-    if df.empty:
-        return "_No rows._"
-    display = df.copy()
-    if columns:
-        keep = [column for column in columns if column in display.columns]
-        display = display[keep] if keep else display
-    headers = [str(column) for column in display.columns]
-    lines = [
-        "| " + " | ".join(headers) + " |",
-        "| " + " | ".join("---" for _ in headers) + " |",
-    ]
-    for _, row in display.iterrows():
-        cells: list[str] = []
-        for column in display.columns:
-            value = row[column]
-            if value is None or (isinstance(value, float) and pd.isna(value)) or str(value) == "nan":
-                cells.append("—")
-            elif column == "valid_day_fraction" or column == "valid_fraction":
-                try:
-                    cells.append(f"{float(value):.4f}")
-                except (TypeError, ValueError):
-                    cells.append(str(value))
-            else:
-                cells.append(str(value).replace("|", "\\|"))
-        lines.append("| " + " | ".join(cells) + " |")
-    return "\n".join(lines)
-
 
 def _status_counts(feasibility: pd.DataFrame) -> dict[str, int]:
     if feasibility.empty or "status" not in feasibility.columns:
@@ -125,18 +91,24 @@ def write_feasibility_reports(
         "",
     ]
     lines.extend(summary_bits or ["_No methods available._"])
+    from . import report_builder
+
+    feasibility_table = report_builder._md_table(
+        feasibility, max_rows=len(feasibility), columns=method_columns
+    )
+    input_table = report_builder._md_table(input_summary, max_rows=len(input_summary))
     lines.extend(
         [
             "",
             "## Methods",
             "",
-            _dataframe_to_markdown(feasibility, columns=method_columns),
+            feasibility_table,
             "",
             "## Input variable coverage",
             "",
             "Presence and completeness of weather variables used by the methods above.",
             "",
-            _dataframe_to_markdown(input_summary),
+            input_table,
             "",
             "---",
             "",
@@ -153,7 +125,7 @@ def write_feasibility_reports(
         "",
         f"[← Method feasibility]({site}_method_feasibility.md)",
         "",
-        _dataframe_to_markdown(input_summary),
+        input_table,
         "",
         "---",
         "",
@@ -161,8 +133,6 @@ def write_feasibility_reports(
         "",
     ]
     input_md.write_text("\n".join(input_lines), encoding="utf-8")
-
-    from . import report_builder
 
     report_builder.write_feasibility_html(
         site,
@@ -206,24 +176,6 @@ def _status_for_column(
     method_name = next((name for name, col in methods.columns.items() if col == column), column)
     status_key = methods.status_by_name.get(method_name, "computed")
 
-    if status_key == "reference":
-        required = METHOD_REQUIRED_COLUMNS.get(column, [])
-        missing = [col for col in required if col not in df.columns]
-        if column == "et_penman_monteith" and not missing and not _humidity_available(df):
-            missing = ["rh_mean_pct or (rh_min_pct, rh_max_pct, tmin_c, tmax_c)"]
-        valid_fraction = _valid_fraction(df, [c for c in required if c in df.columns])
-        feasibility_status = "reference" if not missing else "missing_inputs"
-        reason = "reference method" if not missing else f"missing columns: {', '.join(missing)}"
-        return MethodFeasibility(
-            method_name=method_name,
-            column=column,
-            status=feasibility_status,
-            required_columns=", ".join(required),
-            missing_columns=", ".join(missing),
-            valid_day_fraction=valid_fraction,
-            reason=reason,
-        )
-
     if status_key == "precomputed_only":
         present = column in df.columns
         valid_fraction = float(pd.to_numeric(df[column], errors="coerce").notna().mean()) if present else 0.0
@@ -237,6 +189,7 @@ def _status_for_column(
             reason="attached from input" if present else "precomputed column absent from input",
         )
 
+    is_reference = status_key == "reference"
     required = METHOD_REQUIRED_COLUMNS.get(column, [])
     missing = [col for col in required if col not in df.columns]
     if column == "et_penman_monteith" and not missing and not _humidity_available(df):
@@ -246,8 +199,8 @@ def _status_for_column(
         feasibility_status = "missing_inputs"
         reason = f"missing columns: {', '.join(missing)}"
     else:
-        feasibility_status = "computable"
-        reason = "all required inputs present"
+        feasibility_status = "reference" if is_reference else "computable"
+        reason = "reference method" if is_reference else "all required inputs present"
     return MethodFeasibility(
         method_name=method_name,
         column=column,
@@ -303,7 +256,7 @@ def build_feasibility_from_compute(df: pd.DataFrame, site_meta: dict) -> pd.Data
             static.loc[skip.column, "status"] = "missing_inputs"
             static.loc[skip.column, "reason"] = skip.reason
     for column in result.report.computed:
-        if column in static.index:
+        if column in static.index and static.loc[column, "status"] != "reference":
             static.loc[column, "status"] = "computable"
             static.loc[column, "reason"] = "computed successfully in dry-run"
     for column in result.report.attached_precomputed_only:

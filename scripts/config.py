@@ -83,10 +83,16 @@ class PipelineConfig:
     cleaning_max_gap_days: int | None = 7
 
 
-def _normalize_bootstrap_scheme(value: object) -> str:
+BOOTSTRAP_IID = "iid"
+BOOTSTRAP_MOVING_BLOCK = "moving_block"
+BOOTSTRAP_SCHEMES = (BOOTSTRAP_IID, BOOTSTRAP_MOVING_BLOCK)
+
+
+def normalize_bootstrap_scheme(value: object, *, label: str = "bootstrap scheme") -> str:
+    """Return ``iid`` or ``moving_block``."""
     scheme = str(value).strip().lower().replace("-", "_")
-    if scheme not in {"iid", "moving_block"}:
-        raise ValueError("uncertainty.bootstrap must be 'iid' or 'moving_block'")
+    if scheme not in BOOTSTRAP_SCHEMES:
+        raise ValueError(f"{label} must be 'iid' or 'moving_block'")
     return scheme
 
 
@@ -137,7 +143,9 @@ def load_pipeline_config(path: Path = PIPELINE_CONFIG) -> PipelineConfig:
     if not all(isinstance(section, dict) for section in (calibration, sensitivity, uncertainty, cleaning)):
         raise ValueError(f"Expected section mappings in {path}")
     max_gap = cleaning.get("max_gap_days")
-    bootstrap_scheme = _normalize_bootstrap_scheme(uncertainty.get("bootstrap", "iid"))
+    bootstrap_scheme = normalize_bootstrap_scheme(
+        uncertainty.get("bootstrap", BOOTSTRAP_IID), label="uncertainty.bootstrap"
+    )
     block_length = int(uncertainty.get("block_length", 7))
     if block_length < 1:
         raise ValueError("uncertainty.block_length must be at least 1")
@@ -215,8 +223,6 @@ def select_sites(
             available = ", ".join(sorted(sites))
             raise ValueError(f"Unknown site '{site}'. Available sites: {available}")
         return {site: sites[site]}
-    if all_sites:
-        return sites
     return sites
 
 

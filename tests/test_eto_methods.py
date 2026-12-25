@@ -268,6 +268,40 @@ def test_hargreaves_samani_rejects_non_positive_exponent() -> None:
         )
 
 
+def test_hargreaves_samani_propagates_nan_for_non_default_exponent() -> None:
+    scalar = eto_methods.hargreaves_samani(
+        t_min_c=np.nan,
+        t_max_c=30.0,
+        t_mean_c=25.0,
+        ra_mj_m2_day=30.0,
+        exponent=0.4,
+    )
+    assert np.isnan(scalar)
+
+    arr = eto_methods.hargreaves_samani(
+        t_min_c=np.array([20.0, np.nan, 25.0]),
+        t_max_c=np.array([30.0, 30.0, 25.0]),
+        t_mean_c=np.array([25.0, 25.0, 25.0]),
+        ra_mj_m2_day=np.array([30.0, 30.0, 30.0]),
+        exponent=0.4,
+    )
+    assert np.isfinite(arr[0]) and arr[0] > 0.0
+    assert np.isnan(arr[1])
+    assert arr[2] == 0.0
+
+
+def test_turc_propagates_nan_relative_humidity() -> None:
+    result = eto_methods.turc(
+        t_mean_c=np.array([25.0, 25.0, 25.0]),
+        rs_mj_m2_day=np.array([18.0, 18.0, 18.0]),
+        rh_mean_pct=np.array([40.0, np.nan, 70.0]),
+    )
+    assert np.isfinite(result[0])
+    assert np.isnan(result[1])
+    assert np.isfinite(result[2])
+    assert result[0] > result[2]
+
+
 def test_penman_monteith_fao56_matches_reference_scalar_calculation() -> None:
     result = penman_monteith_fao56(
         t_mean_c=25.0,

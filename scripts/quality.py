@@ -23,14 +23,6 @@ PHYSICAL_LIMITS: dict[str, tuple[float | None, float | None]] = {
     "rad_global_mj_m2_d": (0.0, 50.0),
     "rad_net_mj_m2_d": (-10.0, 40.0),
     "ra_extraterrestre_mj_m2_d": (0.0, 50.0),
-    "et_thornthwaite": (0.0, 30.0),
-    "et_thornthwaite_camargo": (0.0, 30.0),
-    "et_camargo": (0.0, 30.0),
-    "et_hargreaves_samani": (0.0, 30.0),
-    "et_hargreaves_samani_corr": (0.0, 30.0),
-    "et_priestley_taylor": (0.0, 30.0),
-    "et_penman_monteith": (0.0, 30.0),
-    "et_garcia_lopez": (0.0, 30.0),
 }
 PHYSICAL_LIMITS.update({column: (0.0, 30.0) for column in METHOD_COLUMNS})
 
@@ -66,7 +58,6 @@ def _quality_row(
     row_count: int,
     interpolated_values: int = 0,
     status: str = "available",
-    source_present: bool | None = None,
 ) -> dict[str, object]:
     parsed_dates = pd.to_datetime(dates, errors="coerce")
     normalized_dates = parsed_dates.dt.normalize()
@@ -97,7 +88,7 @@ def _quality_row(
         "stage": stage,
         "variable": variable,
         "status": status,
-        "source_present": values is not None if source_present is None else source_present,
+        "source_present": values is not None,
         "row_count": row_count,
         "expected_days": expected_days,
         "valid_days": finite_days,
@@ -107,7 +98,9 @@ def _quality_row(
         "start_date": normalized_dates.loc[in_expected_range].min().strftime("%Y-%m-%d") if in_expected_range.any() else "",
         "end_date": normalized_dates.loc[in_expected_range].max().strftime("%Y-%m-%d") if in_expected_range.any() else "",
         "missing_dates": _format_dates(expected_dates.difference(present_dates)),
-        "duplicate_dates": _format_dates(parsed_dates.loc[in_expected_range & parsed_dates.duplicated(keep=False)]),
+        "duplicate_dates": _format_dates(
+            normalized_dates.loc[in_expected_range & normalized_dates.duplicated(keep=False)]
+        ),
         "missing_values": missing_values,
         "interpolated_values": interpolated_values,
         "physical_limit_violations": physical_violations,

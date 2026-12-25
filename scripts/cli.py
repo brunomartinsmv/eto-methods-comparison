@@ -79,6 +79,21 @@ class SiteAction(argparse.Action):
         namespace.all_sites = False
 
 
+class _EtoSourceAction(argparse.Action):
+    def __init__(self, option_strings, dest, const=None, default=None, **kwargs) -> None:
+        super().__init__(option_strings, dest, nargs=0, const=const, default=default, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        setattr(namespace, self.dest, self.const)
+        namespace.eto_source_explicit = True
+
+
 def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
@@ -290,16 +305,21 @@ def cmd_validate_data(args: argparse.Namespace) -> None:
         canonical_df = io.select_cleaned_columns(raw_df)
         cleaned_df, audit = cleaning.clean_daily_with_audit(canonical_df, max_gap=max_gap)
         full_site = site_is_full_penman_monteith(meta)
-        calculated_path = OUTPUTS_RESULTS / daily_eto_filename(site)
-        default_input = (DATA_RAW / "Evapo.xlsx").resolve()
-        include_calculated = full_site and getattr(
-            args, "use_calculated_results", input_path.resolve() == default_input
-        )
-        calculated_df = (
-            pd.read_csv(calculated_path, parse_dates=["date"])
-            if include_calculated and calculated_path.exists()
-            else None
-        )
+        if full_site and _compute_eto_requested(args):
+            calculated_df = compute_eto.compute_daily_eto(
+                cleaned_df, site_meta=meta, include_precomputed=False
+            ).frame
+        else:
+            calculated_path = OUTPUTS_RESULTS / daily_eto_filename(site)
+            default_input = (DATA_RAW / "Evapo.xlsx").resolve()
+            include_calculated = full_site and getattr(
+                args, "use_calculated_results", input_path.resolve() == default_input
+            )
+            calculated_df = (
+                pd.read_csv(calculated_path, parse_dates=["date"])
+                if include_calculated and calculated_path.exists()
+                else None
+            )
         if calculated_df is not None:
             calculated_df = calculated_df.loc[calculated_df["date"].dt.year == args.year]
         elevation_m = meta.get("alt_m")
@@ -475,7 +495,7 @@ def cmd_metrics(args: argparse.Namespace) -> None:
         )
 
 
-def _limited_data_results_dir(input_dir: Path, results_input: str | None) -> Path | None:
+def _resolve_results_dir(input_dir: Path, results_input: str | None) -> Path | None:
     if results_input is not None:
         return Path(results_input)
     if input_dir.resolve() == DATA_CLEANED.resolve():
@@ -488,7 +508,7 @@ def cmd_limited_data(args: argparse.Namespace) -> None:
     output_dir = Path(args.output)
     _ensure_dir(output_dir)
     explicit_results = getattr(args, "results_input", None) is not None
-    results_dir = _limited_data_results_dir(input_dir, getattr(args, "results_input", None))
+    results_dir = _resolve_results_dir(input_dir, getattr(args, "results_input", None))
 
     for site, meta in _selected_sites(args).items():
         weather = pd.read_csv(input_dir / cleaned_daily_filename(site), parse_dates=["date"])
@@ -510,14 +530,6 @@ def cmd_limited_data(args: argparse.Namespace) -> None:
         logger.info("wrote limited-data metrics for %s to %s", site, output_path)
 
 
-def _calibration_results_dir(input_dir: Path, results_input: str | None) -> Path | None:
-    if results_input is not None:
-        return Path(results_input)
-    if input_dir.resolve() == DATA_CLEANED.resolve():
-        return OUTPUTS_RESULTS
-    return None
-
-
 def _read_calibration_input(
     input_dir: Path,
     site: str,
@@ -525,7 +537,7 @@ def _read_calibration_input(
     results_input: str | None = None,
 ) -> pd.DataFrame:
     cleaned = pd.read_csv(input_dir / cleaned_daily_filename(site), parse_dates=["date"])
-    results_dir = _calibration_results_dir(input_dir, results_input)
+    results_dir = _resolve_results_dir(input_dir, results_input)
     if results_dir is None:
         return cleaned
 
@@ -708,7 +720,7 @@ def _run_pca_for_frame(
     tables_dir: Path,
     figures_dir: Path,
 ) -> None:
-    result = pca_analysis.run_pca(df, label)
+    result = pca_analysis.fit_pca(df, label)
     pca_analysis.write_pca_outputs(result, tables_dir, figures_dir)
 
 
@@ -866,7 +878,7 @@ def cmd_all(args: argparse.Namespace) -> None:
     )
     cmd_clean(clean_args)
 
-    _run_downstream_analysis(args)
+    _run_downstream_analysis(args, cleaned_input=args.output)
     logger.info("completed pipeline for year %s", args.year)
 
 
@@ -896,9 +908,18 @@ def _require_input_workbook(path: Path) -> None:
 
 def cmd_reproduce_core(args: argparse.Namespace) -> None:
     """Regenerate cleaned data, ET0, metrics, figures, validation, and rankings."""
-    cmd_all(args)
+    _selected_sites(args, allow_limited=False)
+    clean_args = argparse.Namespace(
+        input=args.input,
+        output=args.output,
+        year=args.year,
+        site=args.site,
+        all_sites=args.all_sites,
+        eto_source="precomputed",
+    )
+    cmd_clean(clean_args)
     _run_compute_eto(args, include_precomputed=True, input_dir=args.output)
-    _run_downstream_analysis(args)
+    _run_downstream_analysis(args, cleaned_input=args.output)
     validate_args = argparse.Namespace(
         input=args.input,
         output=str(OUTPUTS_REPORTS),
@@ -994,6 +1015,9 @@ def cmd_run_site(args: argparse.Namespace) -> None:
     _selected_sites(args, allow_limited=False)
     steps = _parse_run_site_steps(getattr(args, "steps", None))
     site_kwargs = _pipeline_site_kwargs(args)
+    eto_source = getattr(args, "eto_source", "precomputed")
+    explicit_precomputed = bool(getattr(args, "eto_source_explicit", False)) and eto_source == "precomputed"
+    run_compute_eto = ("compute-eto" in steps and not explicit_precomputed) or _compute_eto_requested(args)
 
     if "clean" in steps:
         cmd_clean(
@@ -1015,7 +1039,7 @@ def cmd_run_site(args: argparse.Namespace) -> None:
                 **site_kwargs,
             )
         )
-    if "compute-eto" in steps:
+    if run_compute_eto:
         _run_compute_eto(
             args,
             include_precomputed=getattr(args, "include_precomputed", False),
@@ -1026,10 +1050,13 @@ def cmd_run_site(args: argparse.Namespace) -> None:
             argparse.Namespace(
                 input=args.input,
                 output=str(OUTPUTS_REPORTS),
-                eto_source=getattr(args, "eto_source", "precomputed"),
+                eto_source="precomputed" if run_compute_eto else eto_source,
                 use_calculated_results=(
-                    "compute-eto" in steps
-                    or Path(args.input).resolve() == (DATA_RAW / "Evapo.xlsx").resolve()
+                    run_compute_eto
+                    or (
+                        not explicit_precomputed
+                        and Path(args.input).resolve() == (DATA_RAW / "Evapo.xlsx").resolve()
+                    )
                 ),
                 **site_kwargs,
             )
@@ -1041,7 +1068,7 @@ def cmd_run_site(args: argparse.Namespace) -> None:
             if step in {"aggregate", "metrics", "plots", "analyze-uncertainty"}
         )
         if downstream_steps == ("aggregate", "metrics", "plots", "analyze-uncertainty"):
-            _run_downstream_analysis(args)
+            _run_downstream_analysis(args, cleaned_input=args.output)
         else:
             if "aggregate" in steps:
                 cmd_aggregate(
@@ -1244,21 +1271,21 @@ def _add_eto_source_selection(parser: argparse.ArgumentParser) -> None:
     group.add_argument(
         "--use-precomputed-eto",
         dest="eto_source",
-        action="store_const",
+        action=_EtoSourceAction,
         const="precomputed",
-        default="precomputed",
         help="Use ETo columns already present in the input spreadsheet (default, legacy-compatible)",
     )
     group.add_argument(
         "--compute-eto",
         dest="eto_source",
-        action="store_const",
+        action=_EtoSourceAction,
         const="compute",
         help=(
             "After cleaning, compute ET0 from standardized meteorological variables "
             "and write outputs/results/{site}_daily_eto.csv"
         ),
     )
+    parser.set_defaults(eto_source="precomputed", eto_source_explicit=False)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1274,7 +1301,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     clean_parser = subparsers.add_parser("clean", help="Clean and standardize daily data")
-    clean_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    clean_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     clean_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     clean_parser.add_argument("--output", default=str(DATA_CLEANED))
     clean_parser.add_argument(
@@ -1288,7 +1315,6 @@ def build_parser() -> argparse.ArgumentParser:
     clean_parser.set_defaults(func=cmd_clean)
 
     aggregate_parser = subparsers.add_parser("aggregate", help="Create rolling and monthly aggregates")
-    aggregate_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     aggregate_parser.add_argument("--input", default=str(DATA_CLEANED))
     aggregate_parser.add_argument("--output", default=str(OUTPUTS_RESULTS))
     _add_site_selection(aggregate_parser)
@@ -1298,7 +1324,7 @@ def build_parser() -> argparse.ArgumentParser:
         "validate-data",
         help="Generate auditable data quality reports",
     )
-    validate_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    validate_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     validate_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     validate_parser.add_argument("--output", default=str(OUTPUTS_REPORTS))
     validate_parser.add_argument(
@@ -1312,7 +1338,6 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser.set_defaults(func=cmd_validate_data)
 
     metrics_parser = subparsers.add_parser("metrics", help="Compute metrics vs Penman-Monteith")
-    metrics_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     metrics_parser.add_argument("--input", default=str(DATA_CLEANED))
     metrics_parser.add_argument("--output", default=str(OUTPUTS_TABLES))
     _add_site_selection(metrics_parser)
@@ -1322,7 +1347,6 @@ def build_parser() -> argparse.ArgumentParser:
         "limited-data",
         help="Score Penman-Monteith after FAO-56 substitutes for missing wind, humidity, or radiation",
     )
-    limited_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     limited_parser.add_argument("--input", default=str(DATA_CLEANED))
     limited_parser.add_argument(
         "--results-input",
@@ -1352,7 +1376,7 @@ def build_parser() -> argparse.ArgumentParser:
         "compute-eto",
         help="Compute ET0 methods from standardized cleaned meteorological variables",
     )
-    compute_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    compute_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     compute_parser.add_argument("--input", default=str(DATA_CLEANED))
     compute_parser.add_argument("--output", default=str(OUTPUTS_RESULTS))
     compute_parser.add_argument(
@@ -1367,7 +1391,6 @@ def build_parser() -> argparse.ArgumentParser:
         "calibrate",
         help="Calibrate selected ET0 method coefficients with a temporal train/test split",
     )
-    calibrate_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     calibrate_parser.add_argument("--input", default=str(DATA_CLEANED))
     calibrate_parser.add_argument(
         "--results-input",
@@ -1408,7 +1431,6 @@ def build_parser() -> argparse.ArgumentParser:
     calibrate_parser.set_defaults(func=cmd_calibrate)
 
     plots_parser = subparsers.add_parser("plots", help="Generate figures")
-    plots_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     plots_parser.add_argument("--input", default=str(DATA_CLEANED))
     plots_parser.add_argument("--output", default=str(OUTPUTS_FIGURES))
     _add_site_selection(plots_parser)
@@ -1428,7 +1450,7 @@ def build_parser() -> argparse.ArgumentParser:
         "analyze-uncertainty",
         help="Generate bootstrap intervals, seasonal errors, and ETo-range bias analyses",
     )
-    uncertainty_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    uncertainty_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     uncertainty_parser.add_argument("--input", default=str(DATA_CLEANED))
     uncertainty_parser.add_argument("--tables-output", default=str(OUTPUTS_TABLES))
     uncertainty_parser.add_argument("--reports-output", default=str(OUTPUTS_REPORTS))
@@ -1491,7 +1513,6 @@ def build_parser() -> argparse.ArgumentParser:
             "Penman-Monteith also writes monthly and annual relative coefficients"
         ),
     )
-    sensitivity_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     sensitivity_parser.add_argument("--input", default=str(DATA_CLEANED))
     sensitivity_parser.add_argument("--tables-output", default=str(OUTPUTS_TABLES))
     sensitivity_parser.add_argument("--figures-output", default=str(OUTPUTS_FIGURES))
@@ -1531,7 +1552,7 @@ def build_parser() -> argparse.ArgumentParser:
         "all",
         help="Run full pipeline (clean, aggregate, metrics, plots, uncertainty; use --compute-eto to calculate ET0)",
     )
-    all_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    all_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     all_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     all_parser.add_argument("--output", default=str(DATA_CLEANED))
     _add_eto_source_selection(all_parser)
@@ -1542,7 +1563,7 @@ def build_parser() -> argparse.ArgumentParser:
         "reproduce-paper",
         help="Deprecated alias for quickstart (kept for compatibility)",
     )
-    reproduce_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    reproduce_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     reproduce_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     reproduce_parser.add_argument("--output", default=str(DATA_CLEANED))
     _add_eto_source_selection(reproduce_parser)
@@ -1560,7 +1581,7 @@ def build_parser() -> argparse.ArgumentParser:
         "inspect",
         help="Report which ET0 methods can be computed from available input data",
     )
-    inspect_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    inspect_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     inspect_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     inspect_parser.add_argument("--cleaned-input", default=str(DATA_CLEANED))
     inspect_parser.add_argument("--output", default=str(OUTPUTS_REPORTS))
@@ -1575,9 +1596,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     run_site_parser = subparsers.add_parser(
         "run-site",
+        aliases=["run-one"],
         help="Run the core pipeline for one or all configured sites",
     )
-    run_site_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    run_site_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     run_site_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     run_site_parser.add_argument("--output", default=str(DATA_CLEANED))
     run_site_parser.add_argument(
@@ -1594,32 +1616,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_site_selection(run_site_parser)
     run_site_parser.set_defaults(func=cmd_run_site)
 
-    run_one_parser = subparsers.add_parser(
-        "run-one",
-        help="Alias for run-site (single-site pipeline wrapper)",
-    )
-    run_one_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
-    run_one_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
-    run_one_parser.add_argument("--output", default=str(DATA_CLEANED))
-    run_one_parser.add_argument(
-        "--steps",
-        default=None,
-        help=f"Comma-separated steps (default: all). Choices: {', '.join(RUN_SITE_STEPS)}",
-    )
-    run_one_parser.add_argument(
-        "--include-precomputed",
-        action="store_true",
-        help="Pass --include-precomputed to compute-eto when that step runs",
-    )
-    _add_eto_source_selection(run_one_parser)
-    _add_site_selection(run_one_parser)
-    run_one_parser.set_defaults(func=cmd_run_site)
-
     run_method_parser = subparsers.add_parser(
         "run-method",
         help="Compute one ET0 method plus Penman-Monteith reference",
     )
-    run_method_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
     run_method_parser.add_argument("--input", default=str(DATA_CLEANED))
     run_method_parser.add_argument("--output", default=str(OUTPUTS_RESULTS))
     run_method_parser.add_argument(
@@ -1634,7 +1634,7 @@ def build_parser() -> argparse.ArgumentParser:
         "quickstart",
         help="Full pipeline: analysis outputs, reports, supplement, and outputs/index.html",
     )
-    quickstart_parser.add_argument("--year", type=int, default=DEFAULT_YEAR)
+    quickstart_parser.add_argument("--year", type=int, default=argparse.SUPPRESS)
     quickstart_parser.add_argument("--input", default=str(DATA_RAW / "Evapo.xlsx"))
     quickstart_parser.add_argument("--output", default=str(DATA_CLEANED))
     _add_eto_source_selection(quickstart_parser)

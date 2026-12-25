@@ -72,10 +72,7 @@ def _validate_ranking(ranking: str) -> None:
 def _required_columns_for_ranking(ranking: str) -> list[str]:
     if ranking == "composite":
         return ["c", "rmse", "mae", "willmott_d", "mbe"]
-    if ranking in {"rmse", "mae", "c", "willmott_d", "kge"}:
-        return [ranking]
-    _validate_ranking(ranking)
-    return []
+    return [ranking]
 
 
 def _sort_ranked_table(ranked: pd.DataFrame, *, ranking: str) -> pd.DataFrame:
@@ -168,32 +165,12 @@ def build_summary(
     site_metadata: dict[str, dict] | None = None,
     ranking: str = DEFAULT_RANKING,
 ) -> pd.DataFrame:
-    _validate_ranking(ranking)
-    rows = []
-    for site in sites:
-        for scale in ["daily", "monthly"]:
-            metrics_path = tables_dir / f"{site}_{scale}_metrics.csv"
-            if not metrics_path.exists():
-                continue
-            table = _without_methods_held_from_default_ranking(pd.read_csv(metrics_path))
-            if table.empty:
-                continue
-            best = _sort_ranked_table(_rank_metrics(table), ranking=ranking).iloc[0]
-            row = {
-                "site": site,
-                **_site_metadata_row(site, site_metadata),
-                "scale": scale,
-                "rank": best["rank"],
-                "selection_rule": best["selection_rule"],
-                "best_method": best["method"],
-            }
-            for column in METRIC_COLUMNS:
-                if column in table.columns:
-                    row[column] = best[column]
-            rows.append(row)
-    df = pd.DataFrame(rows)
+    rankings = build_rankings(tables_dir, sites=sites, site_metadata=site_metadata, ranking=ranking)
+    if rankings.empty:
+        return pd.DataFrame()
+    best = rankings.loc[rankings["rank"] == 1].rename(columns={"method": "best_method"}).reset_index(drop=True)
     preferred = ["site", *SITE_METADATA_COLUMNS, "scale", "rank", "selection_rule", "best_method", *METRIC_COLUMNS]
-    return df[_ordered_columns(df, preferred)] if not df.empty else pd.DataFrame()
+    return best[_ordered_columns(best, preferred)]
 
 
 def write_summary(summary: pd.DataFrame, output_dir: Path) -> tuple[Path, Path]:
@@ -222,13 +199,6 @@ def write_summary(summary: pd.DataFrame, output_dir: Path) -> tuple[Path, Path]:
     return csv_path, markdown_path
 
 
-def _pretty_method(name: object) -> str:
-    text = str(name)
-    if text.startswith("et_"):
-        text = text[3:]
-    return text.replace("_", " ").title()
-
-
 def _format_metric(value: object, digits: int = 4) -> str:
     if pd.isna(value):
         return "—"
@@ -242,6 +212,8 @@ def write_rankings(
     tables_dir: Path,
     reports_dir: Path,
 ) -> tuple[Path, Path]:
+    from . import report_builder
+
     tables_dir.mkdir(parents=True, exist_ok=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
 
@@ -251,21 +223,8 @@ def write_rankings(
 
     rule = rankings["selection_rule"].iloc[0] if "selection_rule" in rankings.columns and not rankings.empty else DEFAULT_RANKING
     rule_description = SELECTION_RULE_DESCRIPTIONS.get(str(rule), str(rule))
-    display_columns = [
-        "rank",
-        "method",
-        "rmse",
-        "mae",
-        "mbe",
-        "r",
-        "r2",
-        "willmott_d",
-        "c",
-        "kge",
-        "pbias",
-        "classification",
-    ]
-    scale_order = ("monthly", "daily")
+    display_columns = ["rank", "method", *METRIC_COLUMNS]
+    scale_order = report_builder.SCALE_DISPLAY_ORDER
 
     lines = [
         "# Method rankings",
@@ -292,7 +251,7 @@ def write_rankings(
                 if group.empty:
                     continue
                 ordered = group.sort_values("rank") if "rank" in group.columns else group
-                best_method = _pretty_method(ordered.iloc[0]["method"])
+                best_method = report_builder._pretty_method(ordered.iloc[0]["method"])
                 lines.extend(
                     [
                         f"## {site.title()} — {scale}",
@@ -308,10 +267,10 @@ def write_rankings(
                     formatted = []
                     for column, value in zip(columns, row, strict=True):
                         if column == "method":
-                            formatted.append(_pretty_method(value))
+                            formatted.append(report_builder._pretty_method(value))
                         elif isinstance(value, float):
                             formatted.append(_format_metric(value))
-                        elif value is None or (isinstance(value, float) and pd.isna(value)) or str(value) == "nan":
+                        elif pd.isna(value) or str(value) == "nan":
                             formatted.append("—")
                         else:
                             formatted.append(str(value))
@@ -319,8 +278,6 @@ def write_rankings(
                 lines.append("")
 
     markdown_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-
-    from . import report_builder
 
     sites = list(dict.fromkeys(rankings["site"].astype(str).tolist())) if not rankings.empty else None
     report_builder.write_rankings_html(reports_dir=reports_dir, tables_dir=tables_dir, sites=sites)

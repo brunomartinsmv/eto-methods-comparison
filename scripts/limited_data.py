@@ -375,9 +375,6 @@ def score_limited_data(
 ) -> pd.DataFrame:
     """Score every scenario against ``reference`` on the common finite days."""
     series = limited_data_series(weather, site_meta=site_meta, settings=settings)
-    missing = [name for name in SCENARIO_ORDER if name not in series]
-    if missing:
-        raise ValueError(f"Missing limited-data series: {', '.join(missing)}")
 
     mask = np.isfinite(pd.to_numeric(reference, errors="coerce").to_numpy())
     for name in SCENARIO_ORDER:
