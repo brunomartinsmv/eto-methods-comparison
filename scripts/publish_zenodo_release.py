@@ -134,6 +134,10 @@ def publish_release(
     zenodo_path: Path = DEFAULT_ZENODO_JSON,
     changelog_path: Path = DEFAULT_CHANGELOG,
 ) -> dict:
+    metadata_payload = json.dumps(
+        _build_metadata(tag, zenodo_path=zenodo_path, changelog_path=changelog_path)
+    ).encode("utf-8")
+
     new_version = _request(
         "POST",
         f"{ZENODO_API}/deposit/depositions/{deposition_id}/actions/newversion",
@@ -166,9 +170,7 @@ def publish_release(
         "PUT",
         f"{ZENODO_API}/deposit/depositions/{draft_id}",
         token=token,
-        data=json.dumps(_build_metadata(tag, zenodo_path=zenodo_path, changelog_path=changelog_path)).encode(
-            "utf-8"
-        ),
+        data=metadata_payload,
         headers={"Content-Type": "application/json"},
         timeout=timeout,
     )

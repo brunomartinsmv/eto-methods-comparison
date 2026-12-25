@@ -105,26 +105,14 @@ def _build_explained_variance(pca: Any) -> pd.DataFrame:
 
 
 def fit_pca(df: pd.DataFrame, label: str) -> PCAResult:
-    try:
-        from sklearn.decomposition import PCA
-        from sklearn.preprocessing import StandardScaler
-    except ModuleNotFoundError as exc:
-        raise ModuleNotFoundError(
-            "PCA analysis requires scikit-learn. Install project dependencies with "
-            "`python -m pip install -e '.[dev]'` before running the pca command."
-        ) from exc
+    from sklearn.decomposition import PCA
+    from sklearn.preprocessing import StandardScaler
 
     prepared, features = prepare_pca_data(df)
     scaler = StandardScaler()
     scaled = scaler.fit_transform(prepared)
-    n_components = min(2, scaled.shape[0], scaled.shape[1])
-    if n_components < 2:
-        raise ValueError(
-            "PCA biplot requires at least two components after preprocessing. "
-            f"Found {scaled.shape[0]} rows and {scaled.shape[1]} features for {label}."
-        )
 
-    pca = PCA(n_components=n_components)
+    pca = PCA(n_components=2)
     scores = pca.fit_transform(scaled)
     loadings = _build_loadings(pca, features)
     explained_variance = _build_explained_variance(pca)
@@ -199,10 +187,6 @@ def plot_pca_biplot(result: PCAResult, output_path: Path) -> None:
     fig.tight_layout(pad=1.2)
     fig.savefig(output_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
-
-
-def run_pca(df: pd.DataFrame, label: str) -> PCAResult:
-    return fit_pca(df, label)
 
 
 def write_pca_outputs(result: PCAResult, tables_dir: Path, figures_dir: Path) -> None:

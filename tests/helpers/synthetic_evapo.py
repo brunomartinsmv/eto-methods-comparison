@@ -13,7 +13,6 @@ def write_synthetic_evapo_xlsx(
     *,
     sheet: str = "Manaus",
     n_days: int = 14,
-    year: int = 2024,
 ) -> None:
     """Write a minimal workbook compatible with ``read_evapo_sheet`` (skiprows=4)."""
     days = np.arange(1, n_days + 1)

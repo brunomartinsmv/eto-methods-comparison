@@ -92,8 +92,8 @@ def test_penman_monteith_precomputed_comparison_is_smaller_than_garcia_lopez() -
 
 
 @pytest.mark.skipif(
-    not __import__("pathlib").Path("data/raw/Evapo.xlsx").exists(),
-    reason="Real spreadsheet not available in this checkout",
+    not __import__("pathlib").Path("data/cleaned/manaus_daily.csv").exists(),
+    reason="Cleaned Manaus series not available in this checkout",
 )
 def test_manaus_garcia_lopez_divergence_on_first_day_of_2024() -> None:
     """Optional check against the committed cleaned Manaus series when raw data is present."""

@@ -66,14 +66,10 @@ def kge(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     ``mean(pred) / mean(true)``. Standard deviations use the same divisor as
     ``pearson_r``. A perfect match is 1.
     """
-    if len(y_true) < 2:
-        return float("nan")
     r = pearson_r(y_true, y_pred)
     if not np.isfinite(r):
         return float("nan")
     sd_true = float(np.std(y_true, ddof=1))
-    if sd_true == 0:
-        return float("nan")
     mean_true = float(np.mean(y_true))
     if mean_true == 0 or not np.isfinite(mean_true):
         return float("nan")

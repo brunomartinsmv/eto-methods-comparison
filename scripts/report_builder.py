@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+from collections.abc import Iterator
 from pathlib import Path
 
 import pandas as pd
@@ -12,21 +13,9 @@ from .config import (
     SITES,
     site_is_full_penman_monteith,
 )
+from .summary import DEFAULT_RANKING, METRIC_COLUMNS, SELECTION_RULE_DESCRIPTIONS
 
-_RANKING_COLUMNS = [
-    "rank",
-    "method",
-    "rmse",
-    "mae",
-    "mbe",
-    "r",
-    "r2",
-    "willmott_d",
-    "c",
-    "kge",
-    "pbias",
-    "classification",
-]
+_RANKING_COLUMNS = ["rank", "method", *METRIC_COLUMNS]
 
 # Prefer coarser temporal scales first in rankings and metrics sections.
 SCALE_DISPLAY_ORDER = ("monthly", "daily")
@@ -42,30 +31,11 @@ _META_LABELS = {
     "state": "State",
 }
 
-_METRIC_COLUMNS = [
-    "method",
-    "rmse",
-    "mae",
-    "mbe",
-    "r",
-    "r2",
-    "willmott_d",
-    "c",
-    "kge",
-    "pbias",
-    "classification",
-]
+_METRIC_COLUMNS = ["method", *METRIC_COLUMNS]
 _NUMERIC_COLUMNS = {
-    "rmse",
-    "mae",
-    "mbe",
-    "r",
-    "r2",
-    "willmott_d",
-    "c",
-    "kge",
-    "pbias",
+    *(column for column in METRIC_COLUMNS if column != "classification"),
     "valid_day_fraction",
+    "valid_fraction",
 }
 
 _HTML_STYLE = """
@@ -257,7 +227,7 @@ td.method { font-weight: 500; }
 .badge-very-poor { color: var(--very-poor); background: var(--very-poor-bg); }
 .badge-computable { color: var(--excellent); background: var(--excellent-bg); }
 .badge-precomputed-only { color: var(--good); background: var(--good-bg); }
-.badge-not-computable { color: var(--bad); background: var(--bad-bg); }
+.badge-reference { color: var(--very-good); background: var(--very-good-bg); }
 .meta-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -375,7 +345,11 @@ def _md_table(df: pd.DataFrame, max_rows: int = 40, *, columns: list[str] | None
                 cells.append("—")
             elif column in _NUMERIC_COLUMNS:
                 cells.append(_fmt_metric(value))
-            elif pd.api.types.is_numeric_dtype(display[column]) and not isinstance(value, str):
+            elif (
+                pd.api.types.is_numeric_dtype(display[column])
+                and not pd.api.types.is_bool_dtype(display[column])
+                and not isinstance(value, str)
+            ):
                 number = float(value)
                 cells.append(str(int(number)) if number.is_integer() else _fmt_metric(value))
             else:
@@ -428,7 +402,7 @@ def _badge(classification: object) -> str:
     label = "" if classification is None or (isinstance(classification, float) and pd.isna(classification)) else str(classification)
     if not label:
         return "<span class=\"badge badge-very-poor\">—</span>"
-    slug = label.strip().lower().replace(" ", "-")
+    slug = label.strip().lower().replace("_", "-").replace(" ", "-")
     return f'<span class="badge badge-{html.escape(slug)}">{html.escape(label)}</span>'
 
 
@@ -438,11 +412,22 @@ def _site_meta_line(site: str) -> str:
     return " · ".join(bits)
 
 
-def _rankings_sections_markdown(rankings: pd.DataFrame | None, sites: list[str]) -> list[str]:
-    if rankings is None or rankings.empty or "site" not in rankings.columns:
-        return ["_No rankings available._"]
+def _ranking_rule(rankings: pd.DataFrame | None) -> str:
+    if rankings is not None and not rankings.empty and "selection_rule" in rankings.columns:
+        rules = rankings["selection_rule"].dropna().astype(str).unique().tolist()
+        if rules:
+            return rules[0]
+    return DEFAULT_RANKING
 
-    lines: list[str] = []
+
+def _ranking_rule_text(rule: str) -> str:
+    return "composite rank" if rule == DEFAULT_RANKING else f"{rule} rank"
+
+
+def _iter_ranking_blocks(
+    rankings: pd.DataFrame,
+    sites: list[str],
+) -> Iterator[tuple[str, str, pd.DataFrame, str, str]]:
     scales = [
         scale
         for scale in SCALE_DISPLAY_ORDER
@@ -462,26 +447,38 @@ def _rankings_sections_markdown(rankings: pd.DataFrame | None, sites: list[str])
             ordered = block.sort_values("rank") if "rank" in block.columns else block
             best = ordered.iloc[0]
             best_method = _pretty_method(best["method"]) if "method" in ordered.columns else "—"
-            lines.extend(
-                [
-                    f"### {site.title()} — {scale}",
-                    "",
-                    f"Best overall: **{best_method}** (composite rank).",
-                    "",
-                    _md_table(ordered, columns=list(_RANKING_COLUMNS)),
-                    "",
-                ]
-            )
+            yield site, scale, ordered, best_method, _ranking_rule(ordered)
+
+
+def _rankings_sections_markdown(rankings: pd.DataFrame | None, sites: list[str]) -> list[str]:
+    if rankings is None or rankings.empty or "site" not in rankings.columns:
+        return ["_No rankings available._"]
+
+    lines: list[str] = []
+    for site, scale, ordered, best_method, rule in _iter_ranking_blocks(rankings, sites):
+        lines.extend(
+            [
+                f"### {site.title()} — {scale}",
+                "",
+                f"Best overall: **{best_method}** ({_ranking_rule_text(rule)}).",
+                "",
+                _md_table(ordered, columns=list(_RANKING_COLUMNS)),
+                "",
+            ]
+        )
     return lines if lines else ["_No rankings available for selected sites._"]
 
 
 def build_site_report_markdown(
     site: str,
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
-    figures_dir: Path = OUTPUTS_FIGURES,
+    reports_dir: Path | None = None,
+    tables_dir: Path | None = None,
+    figures_dir: Path | None = None,
 ) -> str:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
+    tables_dir = tables_dir or OUTPUTS_TABLES
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     meta = SITES.get(site, {})
     lede = _site_meta_line(site) or "Reference ET₀ method comparison against FAO-56 Penman–Monteith."
     lines = [
@@ -545,16 +542,17 @@ def build_site_report_markdown(
         )
     )
 
+    rankings = _read_csv_if_exists(tables_dir / "summary_rankings.csv")
+    ranking_rule = _ranking_rule(rankings)
     lines.extend(
         [
             "",
             "## Method rankings",
             "",
-            "Composite rank within this site. Monthly scale is listed before daily.",
+            f"{_ranking_rule_text(ranking_rule).capitalize()} within this site. Monthly scale is listed before daily.",
             "",
         ]
     )
-    rankings = _read_csv_if_exists(tables_dir / "summary_rankings.csv")
     lines.extend(_rankings_sections_markdown(rankings, [site]))
 
     for scale in SCALE_DISPLAY_ORDER:
@@ -639,11 +637,13 @@ def _df_to_html_table(df: pd.DataFrame, max_rows: int = 40) -> str:
             value = row[column]
             if column in {"classification", "status"}:
                 cells.append(f"<td>{_badge(value)}</td>")
+            elif column == "rank":
+                cells.append(f"<td class=\"rank\">{html.escape(str(int(value)) if pd.notna(value) else '—')}</td>")
             elif column == "method":
                 cells.append(f"<td class=\"method\">{html.escape(str(value))}</td>")
             elif column in _NUMERIC_COLUMNS:
                 cells.append(f"<td class=\"num\">{_fmt_metric(value)}</td>")
-            elif pd.api.types.is_numeric_dtype(display[column]):
+            elif pd.api.types.is_numeric_dtype(display[column]) and not pd.api.types.is_bool_dtype(display[column]):
                 if pd.isna(value):
                     cells.append("<td class=\"num\">—</td>")
                 elif float(value).is_integer():
@@ -733,10 +733,13 @@ def _metrics_table_html(df: pd.DataFrame | None) -> str:
 def build_site_report_html(
     site: str,
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
-    figures_dir: Path = OUTPUTS_FIGURES,
+    reports_dir: Path | None = None,
+    tables_dir: Path | None = None,
+    figures_dir: Path | None = None,
 ) -> str:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
+    tables_dir = tables_dir or OUTPUTS_TABLES
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     meta = SITES.get(site, {})
     rankings = _read_csv_if_exists(tables_dir / "summary_rankings.csv")
     quality = _read_csv_if_exists(reports_dir / f"{site}_data_quality.csv")
@@ -808,10 +811,11 @@ def build_site_report_html(
     parts.append(_df_to_html_table(feasibility, max_rows=40))
     parts.append("</div></div>")
 
+    ranking_rule = _ranking_rule(rankings)
     parts.append("<div class=\"section\" id=\"rankings\">")
     parts.append(
         "<div class=\"section-head\"><h2>Method rankings</h2>"
-        "<p>Composite rank within this site (monthly, then daily).</p></div>"
+        f"<p>{html.escape(_ranking_rule_text(ranking_rule).capitalize())} within this site (monthly, then daily).</p></div>"
     )
     parts.append(_rankings_sections_html(rankings, [site]))
     parts.append("</div>")
@@ -875,10 +879,13 @@ def write_site_report(
     site: str,
     output_dir: Path,
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
-    figures_dir: Path = OUTPUTS_FIGURES,
+    reports_dir: Path | None = None,
+    tables_dir: Path | None = None,
+    figures_dir: Path | None = None,
 ) -> tuple[Path, Path]:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
+    tables_dir = tables_dir or OUTPUTS_TABLES
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     output_dir.mkdir(parents=True, exist_ok=True)
     md_path = output_dir / f"{site}_report.md"
     html_path = output_dir / f"{site}_report.html"
@@ -890,17 +897,18 @@ def write_site_report(
         build_site_report_html(site, reports_dir=reports_dir, tables_dir=tables_dir, figures_dir=figures_dir),
         encoding="utf-8",
     )
-    write_feasibility_html(site, reports_dir=output_dir)
+    write_feasibility_html(site, reports_dir=reports_dir, output_dir=output_dir)
     return md_path, html_path
 
 
 def build_feasibility_html(
     site: str,
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
+    reports_dir: Path | None = None,
     feasibility: pd.DataFrame | None = None,
     input_summary: pd.DataFrame | None = None,
 ) -> str:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
     feasibility = feasibility if feasibility is not None else _read_csv_if_exists(reports_dir / f"{site}_method_feasibility.csv")
     input_summary = (
         input_summary
@@ -985,12 +993,14 @@ def write_feasibility_html(
     site: str,
     *,
     reports_dir: Path | None = None,
+    output_dir: Path | None = None,
     feasibility: pd.DataFrame | None = None,
     input_summary: pd.DataFrame | None = None,
 ) -> Path:
     reports_dir = reports_dir or OUTPUTS_REPORTS
-    reports_dir.mkdir(parents=True, exist_ok=True)
-    path = reports_dir / f"{site}_method_feasibility.html"
+    dest_dir = output_dir or reports_dir
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    path = dest_dir / f"{site}_method_feasibility.html"
     path.write_text(
         build_feasibility_html(
             site,
@@ -1005,10 +1015,10 @@ def write_feasibility_html(
 
 def build_rankings_html(
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
+    tables_dir: Path | None = None,
     sites: list[str] | None = None,
 ) -> str:
+    tables_dir = tables_dir or OUTPUTS_TABLES
     rankings = _read_csv_if_exists(tables_dir / "summary_rankings.csv")
     if sites is None:
         if rankings is not None and "site" in rankings.columns:
@@ -1016,12 +1026,21 @@ def build_rankings_html(
         else:
             sites = [name for name, meta in SITES.items() if site_is_full_penman_monteith(meta)]
 
+    rule = _ranking_rule(rankings)
+    rule_lede = (
+        "Composite ranks within each site and temporal scale."
+        if rule == DEFAULT_RANKING
+        else (
+            f"Method ranks by {rule} ({SELECTION_RULE_DESCRIPTIONS.get(rule, rule)}) "
+            "within each site and temporal scale."
+        )
+    )
     parts = [
         "<p class=\"back\"><a href=\"../index.html\">← Back to results index</a></p>",
         "<div class=\"hero\">",
         "<p class=\"eyebrow\">Global summary</p>",
         "<h1>Method rankings</h1>",
-        "<p class=\"lede\">Composite ranks within each site and temporal scale. "
+        f"<p class=\"lede\">{html.escape(rule_lede)} "
         "Every rank measures agreement with calculated Penman–Monteith "
         "(Martí et al., 2015; López-Urrea et al., 2006). "
         "Monthly scale is listed before daily.</p>",
@@ -1047,13 +1066,14 @@ def write_rankings_html(
     reports_dir.mkdir(parents=True, exist_ok=True)
     path = reports_dir / "summary_rankings.html"
     path.write_text(
-        build_rankings_html(reports_dir=reports_dir, tables_dir=tables_dir, sites=sites),
+        build_rankings_html(tables_dir=tables_dir, sites=sites),
         encoding="utf-8",
     )
     return path
 
 
-def build_figures_gallery_html(site: str, *, figures_dir: Path = OUTPUTS_FIGURES) -> str:
+def build_figures_gallery_html(site: str, *, figures_dir: Path | None = None) -> str:
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     figures = _figure_links(site, figures_dir, limit=None)
     parts = [
         "<p class=\"back\"><a href=\"../../index.html\">← Back to results index</a></p>",
@@ -1085,83 +1105,42 @@ def write_figures_gallery(site: str, *, figures_dir: Path | None = None) -> Path
     return path
 
 
-def _rankings_table_html(df: pd.DataFrame) -> str:
-    columns = [column for column in _RANKING_COLUMNS if column in df.columns]
-    if not columns:
-        return "<p><em>No ranking columns available.</em></p>"
-
-    header = "".join(f"<th>{html.escape(column)}</th>" for column in columns)
-    rows: list[str] = []
-    numeric = {"rmse", "mae", "mbe", "r", "r2", "willmott_d", "c", "kge", "pbias"}
-    for _, row in df.iterrows():
-        cells: list[str] = []
-        for column in columns:
-            value = row[column]
-            if column == "rank":
-                cells.append(f"<td class=\"rank\">{html.escape(str(int(value) if pd.notna(value) else '—'))}</td>")
-            elif column == "method":
-                cells.append(f"<td class=\"method\">{html.escape(_pretty_method(value))}</td>")
-            elif column == "classification":
-                cells.append(f"<td>{_badge(value)}</td>")
-            elif column in numeric:
-                cells.append(f"<td class=\"num\">{_fmt_metric(value)}</td>")
-            else:
-                cells.append(f"<td>{html.escape(str(value))}</td>")
-        rows.append("<tr>" + "".join(cells) + "</tr>")
-
-    return (
-        "<div class=\"table-scroll\"><table>"
-        f"<thead><tr>{header}</tr></thead>"
-        f"<tbody>{''.join(rows)}</tbody>"
-        "</table></div>"
-    )
-
-
 def _rankings_sections_html(rankings: pd.DataFrame | None, sites: list[str]) -> str:
     if rankings is None or rankings.empty or "site" not in rankings.columns:
         return "<p><em>No rankings available. Run the summary step to generate summary_rankings.csv.</em></p>"
 
     parts: list[str] = []
-    scales = [
-        scale
-        for scale in SCALE_DISPLAY_ORDER
-        if "scale" not in rankings.columns or scale in set(rankings["scale"].astype(str))
-    ]
-    if "scale" not in rankings.columns:
-        scales = ["all"]
-
-    for site in sites:
-        site_df = rankings[rankings["site"] == site]
-        if site_df.empty:
-            continue
-        for scale in scales:
-            block = site_df if scale == "all" else site_df[site_df["scale"].astype(str) == scale]
-            if block.empty:
-                continue
-            ordered = block.sort_values("rank") if "rank" in block.columns else block
-            best = ordered.iloc[0]
-            best_method = _pretty_method(best["method"]) if "method" in ordered.columns else "—"
-            title = f"{site.title()} — {scale}"
-            parts.append("<div class=\"rank-block\">")
-            parts.append("<div class=\"rank-block-head\">")
-            parts.append(f"<h3>{html.escape(title)}</h3>")
-            parts.append(
-                f"<p class=\"best\">Best overall: <strong>{html.escape(best_method)}</strong> "
-                f"(composite rank)</p>"
-            )
-            parts.append("</div>")
-            parts.append(_rankings_table_html(ordered))
-            parts.append("</div>")
+    for site, scale, ordered, best_method, rule in _iter_ranking_blocks(rankings, sites):
+        title = f"{site.title()} — {scale}"
+        columns = [column for column in _RANKING_COLUMNS if column in ordered.columns]
+        table_html = (
+            _df_to_html_table(ordered[columns], max_rows=len(ordered))
+            if columns
+            else "<p><em>No ranking columns available.</em></p>"
+        )
+        parts.append("<div class=\"rank-block\">")
+        parts.append("<div class=\"rank-block-head\">")
+        parts.append(f"<h3>{html.escape(title)}</h3>")
+        parts.append(
+            f"<p class=\"best\">Best overall: <strong>{html.escape(best_method)}</strong> "
+            f"({html.escape(_ranking_rule_text(rule))})</p>"
+        )
+        parts.append("</div>")
+        parts.append(table_html)
+        parts.append("</div>")
     return "\n".join(parts) if parts else "<p><em>No rankings available for selected sites.</em></p>"
 
 
 def build_index_markdown(
     sites: list[str],
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
-    figures_dir: Path = OUTPUTS_FIGURES,
+    reports_dir: Path | None = None,
+    tables_dir: Path | None = None,
+    figures_dir: Path | None = None,
 ) -> str:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
+    tables_dir = tables_dir or OUTPUTS_TABLES
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     lines = [
         "# ET0 pipeline results index",
         "",
@@ -1205,16 +1184,21 @@ def build_index_markdown(
 def build_index_html(
     sites: list[str],
     *,
-    reports_dir: Path = OUTPUTS_REPORTS,
-    tables_dir: Path = OUTPUTS_TABLES,
-    figures_dir: Path = OUTPUTS_FIGURES,
+    reports_dir: Path | None = None,
+    tables_dir: Path | None = None,
+    figures_dir: Path | None = None,
 ) -> str:
+    reports_dir = reports_dir or OUTPUTS_REPORTS
+    tables_dir = tables_dir or OUTPUTS_TABLES
+    figures_dir = figures_dir or OUTPUTS_FIGURES
     rankings = _read_csv_if_exists(tables_dir / "summary_rankings.csv")
+    rule = _ranking_rule(rankings)
+    rule_phrase = "composite" if rule == DEFAULT_RANKING else rule
 
     parts = [
         "<p class=\"eyebrow\">ET₀ methods comparison</p>",
         "<h1>Pipeline results</h1>",
-        "<p class=\"lede\">Browse site reports, metrics tables, figure galleries, and composite method rankings "
+        f"<p class=\"lede\">Browse site reports, metrics tables, figure galleries, and {html.escape(rule_phrase)} method rankings "
         "against FAO-56 Penman–Monteith.</p>",
         "<div class=\"site-grid\" style=\"margin-top:2rem\">",
     ]
@@ -1253,10 +1237,16 @@ def build_index_html(
     parts.append("<div class=\"section\" id=\"rankings\">")
     parts.append("<div class=\"section-head\">")
     parts.append("<h2>Method rankings</h2>")
-    parts.append(
-        "<p>Composite rank: highest c, then lowest RMSE / MAE, highest Willmott d, lowest |MBE|. "
-        "Monthly scale is listed before daily.</p>"
+    ranking_note = (
+        "Composite rank: highest c, then lowest RMSE / MAE, highest Willmott d, lowest |MBE|. "
+        "Monthly scale is listed before daily."
+        if rule == DEFAULT_RANKING
+        else (
+            f"Ranked by {rule} ({SELECTION_RULE_DESCRIPTIONS.get(rule, rule)}). "
+            "Monthly scale is listed before daily."
+        )
     )
+    parts.append(f"<p>{html.escape(ranking_note)}</p>")
     parts.append("</div>")
     parts.append(_rankings_sections_html(rankings, sites))
     if rankings is not None:

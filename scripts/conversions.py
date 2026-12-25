@@ -22,15 +22,8 @@ def restore_type(values: np.ndarray | np.floating | float, template: ArrayLike) 
     return np.asarray(values, dtype=float)
 
 
-def first_series(*values: ArrayLike) -> pd.Series | None:
-    for value in values:
-        if isinstance(value, pd.Series):
-            return value
-    return None
-
-
 def restore_from_inputs(values: np.ndarray | np.floating | float, *inputs: ArrayLike) -> float | np.ndarray | pd.Series:
-    template = first_series(*inputs)
+    template = next((value for value in inputs if isinstance(value, pd.Series)), None)
     if template is not None:
         return restore_type(values, template)
     if all(np.isscalar(value) for value in inputs):

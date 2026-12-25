@@ -330,19 +330,20 @@ cleaning:
         _pipeline_uncertainty_kwargs(argparse.Namespace(year=2024, bootstrap="iid", block_length=5))
 
 
-def test_cmd_all_skips_compute_in_precomputed_mode(monkeypatch) -> None:
+@pytest.mark.parametrize("eto_source", ["precomputed", "compute"])
+def test_cmd_all_skips_compute_in_precomputed_mode(monkeypatch, eto_source: str) -> None:
     from scripts.cli import cmd_all
 
-    calls: list[str] = []
+    calls: list[tuple[str, object]] = []
 
     def fake_clean(args: argparse.Namespace) -> None:
-        calls.append("clean")
+        calls.append(("clean", args.eto_source))
 
     def fake_compute(args: argparse.Namespace, **kwargs: object) -> None:
-        calls.append("compute")
+        calls.append(("compute", None))
 
     def fake_downstream(args: argparse.Namespace, **kwargs: object) -> None:
-        calls.append("downstream")
+        calls.append(("downstream", kwargs.get("cleaned_input")))
 
     monkeypatch.setattr(cli, "cmd_clean", fake_clean)
     monkeypatch.setattr(cli, "_run_compute_eto", fake_compute)
@@ -350,46 +351,15 @@ def test_cmd_all_skips_compute_in_precomputed_mode(monkeypatch) -> None:
 
     args = argparse.Namespace(
         input="data/raw/Evapo.xlsx",
-        output="data/cleaned",
+        output="custom/cleaned",
         year=DEFAULT_YEAR,
         site=None,
         all_sites=True,
-        eto_source="precomputed",
+        eto_source=eto_source,
     )
     cmd_all(args)
 
-    assert calls == ["clean", "downstream"]
-
-
-def test_cmd_all_skips_duplicate_compute_when_compute_eto_flag_set(monkeypatch) -> None:
-    from scripts.cli import cmd_all
-
-    calls: list[str] = []
-
-    def fake_clean(args: argparse.Namespace) -> None:
-        calls.append("clean")
-
-    def fake_compute(args: argparse.Namespace, **kwargs: object) -> None:
-        calls.append("compute")
-
-    def fake_downstream(args: argparse.Namespace, **kwargs: object) -> None:
-        calls.append("downstream")
-
-    monkeypatch.setattr(cli, "cmd_clean", fake_clean)
-    monkeypatch.setattr(cli, "_run_compute_eto", fake_compute)
-    monkeypatch.setattr(cli, "_run_downstream_analysis", fake_downstream)
-
-    args = argparse.Namespace(
-        input="data/raw/Evapo.xlsx",
-        output="data/cleaned",
-        year=DEFAULT_YEAR,
-        site=None,
-        all_sites=True,
-        eto_source="compute",
-    )
-    cmd_all(args)
-
-    assert calls == ["clean", "downstream"]
+    assert calls == [("clean", eto_source), ("downstream", "custom/cleaned")]
 
 
 def test_quickstart_reruns_full_onboarding_pipeline(monkeypatch) -> None:
@@ -535,40 +505,67 @@ def test_slugify_label_normalizes_pca_output_names() -> None:
     assert slugify_label("Mata Atlântica") == "mata_atlantica"
 
 
-def test_calibrate_command_writes_coefficients_and_metrics(tmp_path, monkeypatch) -> None:
-    input_dir = tmp_path / "cleaned"
+def _setup_calibration_dirs(
+    tmp_path,
+    *,
+    cleaned_ref: list[float] | None = None,
+    computed_ref: list[float] | None = None,
+) -> tuple[object, object, object, pd.DataFrame, pd.DataFrame | None]:
+    cleaned_dir = tmp_path / "cleaned"
     results_dir = tmp_path / "results"
-    output_dir = tmp_path / "tables"
-    input_dir.mkdir()
+    tables_dir = tmp_path / "tables"
+    cleaned_dir.mkdir()
     results_dir.mkdir()
-    monkeypatch.setattr(cli, "OUTPUTS_RESULTS", results_dir)
 
-    dates = pd.date_range("2024-01-01", periods=4, freq="D")
-    pd.DataFrame(
+    weather = pd.DataFrame(
         {
-            "date": dates,
+            "date": pd.date_range("2024-01-01", periods=4, freq="D"),
             "tmin_c": [20.0, 20.2, 20.4, 20.6],
             "tmax_c": [30.0, 30.2, 30.4, 30.6],
             "tmed_c": [25.0, 25.2, 25.4, 25.6],
             "ra_extraterrestre_mj_m2_d": [34.0, 34.2, 34.4, 34.6],
-            "et_penman_monteith": [4.1, 4.2, 4.3, 4.4],
         }
-    ).to_csv(input_dir / "manaus_daily.csv", index=False)
+    )
+    cleaned = weather.copy()
+    cleaned["et_penman_monteith"] = cleaned_ref or [10.0, 10.0, 10.0, 10.0]
+    cleaned.to_csv(cleaned_dir / "manaus_daily.csv", index=False)
 
-    args = argparse.Namespace(
+    computed: pd.DataFrame | None = None
+    if computed_ref is not None:
+        computed = weather.copy()
+        computed["et_penman_monteith"] = computed_ref
+        computed.to_csv(results_dir / "manaus_daily_eto.csv", index=False)
+    return cleaned_dir, results_dir, tables_dir, cleaned, computed
+
+
+def _calibration_args(
+    input_dir,
+    output_dir,
+    *,
+    results_input: str | None = None,
+) -> argparse.Namespace:
+    return argparse.Namespace(
         input=str(input_dir),
         output=str(output_dir),
         year=2024,
         site="manaus",
         all_sites=False,
         method="hargreaves_samani",
-        results_input=None,
+        results_input=results_input,
         train_start="2024-01-01",
         train_end="2024-01-02",
         test_start="2024-01-03",
         test_end="2024-01-04",
     )
-    cmd_calibrate(args)
+
+
+def test_calibrate_command_writes_coefficients_and_metrics(tmp_path, monkeypatch) -> None:
+    input_dir, results_dir, output_dir, _, _ = _setup_calibration_dirs(
+        tmp_path, cleaned_ref=[4.1, 4.2, 4.3, 4.4]
+    )
+    monkeypatch.setattr(cli, "OUTPUTS_RESULTS", results_dir)
+
+    cmd_calibrate(_calibration_args(input_dir, output_dir))
 
     assert (output_dir / "manaus_hargreaves_samani_calibration_coefficients.csv").exists()
     assert not (output_dir / "hargreaves_samani_calibration_transfer.csv").exists()
@@ -656,45 +653,12 @@ def test_calibrate_command_rejects_free_exponent_for_other_methods(tmp_path) -> 
 def test_calibrate_command_ignores_global_computed_daily_eto_for_custom_input(
     tmp_path, monkeypatch
 ) -> None:
-    cleaned_dir = tmp_path / "cleaned"
-    results_dir = tmp_path / "results"
-    tables_dir = tmp_path / "tables"
-    cleaned_dir.mkdir()
-    results_dir.mkdir()
-
-    weather = pd.DataFrame(
-        {
-            "date": pd.date_range("2024-01-01", periods=4, freq="D"),
-            "tmin_c": [20.0, 20.2, 20.4, 20.6],
-            "tmax_c": [30.0, 30.2, 30.4, 30.6],
-            "tmed_c": [25.0, 25.2, 25.4, 25.6],
-            "ra_extraterrestre_mj_m2_d": [34.0, 34.2, 34.4, 34.6],
-        }
+    cleaned_dir, results_dir, tables_dir, cleaned, _ = _setup_calibration_dirs(
+        tmp_path, computed_ref=[4.1, 4.2, 4.3, 4.4]
     )
-    cleaned = weather.copy()
-    cleaned["et_penman_monteith"] = [10.0, 10.0, 10.0, 10.0]
-    cleaned.to_csv(cleaned_dir / "manaus_daily.csv", index=False)
-
-    computed = weather.copy()
-    computed["et_penman_monteith"] = [4.1, 4.2, 4.3, 4.4]
-    computed.to_csv(results_dir / "manaus_daily_eto.csv", index=False)
-
     monkeypatch.setattr(cli, "OUTPUTS_RESULTS", results_dir)
 
-    args = argparse.Namespace(
-        input=str(cleaned_dir),
-        output=str(tables_dir),
-        year=2024,
-        site="manaus",
-        all_sites=False,
-        method="hargreaves_samani",
-        results_input=None,
-        train_start="2024-01-01",
-        train_end="2024-01-02",
-        test_start="2024-01-03",
-        test_end="2024-01-04",
-    )
-    cmd_calibrate(args)
+    cmd_calibrate(_calibration_args(cleaned_dir, tables_dir))
 
     result_from_cleaned = calibration.calibrate_method(
         cleaned,
@@ -711,44 +675,13 @@ def test_calibrate_command_ignores_global_computed_daily_eto_for_custom_input(
 
 
 def test_calibrate_command_uses_explicit_results_input(tmp_path) -> None:
-    cleaned_dir = tmp_path / "cleaned"
-    results_dir = tmp_path / "results"
-    tables_dir = tmp_path / "tables"
-    cleaned_dir.mkdir()
-    results_dir.mkdir()
-
-    weather = pd.DataFrame(
-        {
-            "date": pd.date_range("2024-01-01", periods=4, freq="D"),
-            "tmin_c": [20.0, 20.2, 20.4, 20.6],
-            "tmax_c": [30.0, 30.2, 30.4, 30.6],
-            "tmed_c": [25.0, 25.2, 25.4, 25.6],
-            "ra_extraterrestre_mj_m2_d": [34.0, 34.2, 34.4, 34.6],
-        }
+    cleaned_dir, results_dir, tables_dir, _, computed = _setup_calibration_dirs(
+        tmp_path, computed_ref=[4.1, 4.2, 4.3, 4.4]
     )
-    cleaned = weather.copy()
-    cleaned["et_penman_monteith"] = [10.0, 10.0, 10.0, 10.0]
-    cleaned.to_csv(cleaned_dir / "manaus_daily.csv", index=False)
 
-    computed = weather.copy()
-    computed["et_penman_monteith"] = [4.1, 4.2, 4.3, 4.4]
-    computed.to_csv(results_dir / "manaus_daily_eto.csv", index=False)
+    cmd_calibrate(_calibration_args(cleaned_dir, tables_dir, results_input=str(results_dir)))
 
-    args = argparse.Namespace(
-        input=str(cleaned_dir),
-        output=str(tables_dir),
-        year=2024,
-        site="manaus",
-        all_sites=False,
-        method="hargreaves_samani",
-        results_input=str(results_dir),
-        train_start="2024-01-01",
-        train_end="2024-01-02",
-        test_start="2024-01-03",
-        test_end="2024-01-04",
-    )
-    cmd_calibrate(args)
-
+    assert computed is not None
     result_from_computed = calibration.calibrate_method(
         computed,
         method="hargreaves_samani",
@@ -764,79 +697,18 @@ def test_calibrate_command_uses_explicit_results_input(tmp_path) -> None:
 
 
 def test_calibrate_command_requires_explicit_results_input_file(tmp_path) -> None:
-    cleaned_dir = tmp_path / "cleaned"
-    results_dir = tmp_path / "results"
-    tables_dir = tmp_path / "tables"
-    cleaned_dir.mkdir()
-    results_dir.mkdir()
-
-    pd.DataFrame(
-        {
-            "date": pd.date_range("2024-01-01", periods=4, freq="D"),
-            "tmin_c": [20.0, 20.2, 20.4, 20.6],
-            "tmax_c": [30.0, 30.2, 30.4, 30.6],
-            "tmed_c": [25.0, 25.2, 25.4, 25.6],
-            "ra_extraterrestre_mj_m2_d": [34.0, 34.2, 34.4, 34.6],
-            "et_penman_monteith": [10.0, 10.0, 10.0, 10.0],
-        }
-    ).to_csv(cleaned_dir / "manaus_daily.csv", index=False)
-
-    args = argparse.Namespace(
-        input=str(cleaned_dir),
-        output=str(tables_dir),
-        year=2024,
-        site="manaus",
-        all_sites=False,
-        method="hargreaves_samani",
-        results_input=str(results_dir),
-        train_start="2024-01-01",
-        train_end="2024-01-02",
-        test_start="2024-01-03",
-        test_end="2024-01-04",
-    )
+    cleaned_dir, results_dir, tables_dir, _, _ = _setup_calibration_dirs(tmp_path)
 
     with pytest.raises(ValueError, match="Computed results file .*manaus_daily_eto.csv.* not found"):
-        cmd_calibrate(args)
+        cmd_calibrate(_calibration_args(cleaned_dir, tables_dir, results_input=str(results_dir)))
 
 
 def test_calibrate_command_allows_nonfinite_values_in_computed_reference(tmp_path) -> None:
-    cleaned_dir = tmp_path / "cleaned"
-    results_dir = tmp_path / "results"
-    tables_dir = tmp_path / "tables"
-    cleaned_dir.mkdir()
-    results_dir.mkdir()
-
-    weather = pd.DataFrame(
-        {
-            "date": pd.date_range("2024-01-01", periods=4, freq="D"),
-            "tmin_c": [20.0, 20.2, 20.4, 20.6],
-            "tmax_c": [30.0, 30.2, 30.4, 30.6],
-            "tmed_c": [25.0, 25.2, 25.4, 25.6],
-            "ra_extraterrestre_mj_m2_d": [34.0, 34.2, 34.4, 34.6],
-        }
+    cleaned_dir, results_dir, tables_dir, _, _ = _setup_calibration_dirs(
+        tmp_path, computed_ref=[np.nan, 4.2, 4.3, 4.4]
     )
-    cleaned = weather.copy()
-    cleaned["et_penman_monteith"] = [10.0, 10.0, 10.0, 10.0]
-    cleaned.to_csv(cleaned_dir / "manaus_daily.csv", index=False)
 
-    computed = weather.copy()
-    computed["et_penman_monteith"] = [np.nan, 4.2, 4.3, 4.4]
-    computed.to_csv(results_dir / "manaus_daily_eto.csv", index=False)
-
-    args = argparse.Namespace(
-        input=str(cleaned_dir),
-        output=str(tables_dir),
-        year=2024,
-        site="manaus",
-        all_sites=False,
-        method="hargreaves_samani",
-        results_input=str(results_dir),
-        train_start="2024-01-01",
-        train_end="2024-01-02",
-        test_start="2024-01-03",
-        test_end="2024-01-04",
-    )
-    cmd_calibrate(args)
+    cmd_calibrate(_calibration_args(cleaned_dir, tables_dir, results_input=str(results_dir)))
 
     assert (tables_dir / "manaus_hargreaves_samani_calibration_metrics.csv").exists()
 
@@ -854,17 +726,91 @@ def test_run_site_computes_from_selected_cleaned_directory(monkeypatch, tmp_path
     assert calls[1].use_calculated_results is True
 
 
-def test_reproduce_core_audits_fresh_custom_input_results(monkeypatch, tmp_path) -> None:
-    args = cli.build_parser().parse_args(["quickstart", "--input", "custom.xlsx"])
+def test_reproduce_core_audits_fresh_custom_input_results(monkeypatch) -> None:
+    args = cli.build_parser().parse_args(
+        ["quickstart", "--input", "custom.xlsx", "--output", "custom_cleaned"]
+    )
+    steps: list[str] = []
     calls = []
-    monkeypatch.setattr(cli, "cmd_all", lambda args: None)
-    monkeypatch.setattr(cli, "cmd_compute_eto", lambda args: calls.append(args))
-    monkeypatch.setattr(cli, "_run_downstream_analysis", lambda args: None)
-    monkeypatch.setattr(cli, "cmd_validate_data", lambda args: calls.append(args))
-    monkeypatch.setattr(cli, "cmd_summarize", lambda args: None)
+    downstream_inputs: list[str | None] = []
+    monkeypatch.setattr(cli, "cmd_clean", lambda a: steps.append(f"clean:{a.eto_source}"))
+    monkeypatch.setattr(cli, "cmd_compute_eto", lambda a: (steps.append("compute"), calls.append(a)))
+    monkeypatch.setattr(
+        cli,
+        "_run_downstream_analysis",
+        lambda a, *, cleaned_input=None: (
+            steps.append("downstream"),
+            downstream_inputs.append(cleaned_input),
+        ),
+    )
+    monkeypatch.setattr(cli, "cmd_validate_data", lambda a: (steps.append("validate"), calls.append(a)))
+    monkeypatch.setattr(cli, "cmd_summarize", lambda a: steps.append("summarize"))
     cli.cmd_reproduce_core(args)
-    assert calls[0].input == args.output
+    assert steps == ["clean:precomputed", "compute", "downstream", "validate", "summarize"]
+    assert calls[0].input == "custom_cleaned"
+    assert downstream_inputs == ["custom_cleaned"]
     assert calls[1].use_calculated_results is True
+
+
+def test_top_level_year_flag_is_not_overwritten_by_subparser() -> None:
+    parser = build_parser()
+    assert parser.parse_args(["--year", "2023", "clean"]).year == 2023
+    assert parser.parse_args(["clean", "--year", "2023"]).year == 2023
+    assert parser.parse_args(["clean"]).year == DEFAULT_YEAR
+    assert parser.parse_args(["--year", "2023", "run-one", "--site", "manaus"]).year == 2023
+
+
+def test_run_site_honors_explicit_eto_source_flags(monkeypatch, tmp_path) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(cli, "cmd_clean", lambda a: calls.append("clean"))
+    monkeypatch.setattr(cli, "cmd_inspect", lambda a: calls.append("inspect"))
+    monkeypatch.setattr(cli, "cmd_compute_eto", lambda a: calls.append("compute-eto"))
+    monkeypatch.setattr(cli, "cmd_validate_data", lambda a: calls.append(f"validate:{a.use_calculated_results}"))
+    monkeypatch.setattr(cli, "_run_downstream_analysis", lambda a, *, cleaned_input=None: calls.append(f"downstream:{cleaned_input}"))
+    monkeypatch.setattr(cli, "cmd_summarize", lambda a: calls.append("summarize"))
+    monkeypatch.setattr(cli, "cmd_report_site", lambda a: calls.append("report-site"))
+
+    precomputed = build_parser().parse_args(
+        ["run-site", "--site", "manaus", "--output", str(tmp_path), "--use-precomputed-eto"]
+    )
+    cli.cmd_run_site(precomputed)
+    assert "compute-eto" not in calls
+    assert f"downstream:{tmp_path}" in calls
+    assert "validate:False" in calls
+
+    calls.clear()
+    compute_with_clean = build_parser().parse_args(
+        ["run-site", "--site", "manaus", "--output", str(tmp_path), "--steps", "clean", "--compute-eto"]
+    )
+    cli.cmd_run_site(compute_with_clean)
+    assert calls == ["clean", "compute-eto"]
+
+
+def test_validate_data_compute_eto_flag_computes_in_memory(tmp_path, monkeypatch) -> None:
+    raw = pd.DataFrame(
+        {
+            "date": pd.date_range("2024-01-01", periods=2),
+            "tmed_c": [25.0, 26.0],
+            "tmin_c": [20.0, 21.0],
+            "tmax_c": [30.0, 31.0],
+            "rh_mean_pct": [75.0, 76.0],
+            "wind_mean_ms": [2.0, 2.1],
+            "rad_global_mj_m2_d": [18.0, 19.0],
+            "rad_net_mj_m2_d": [10.0, 11.0],
+            "ra_extraterrestre_mj_m2_d": [34.0, 34.5],
+        }
+    )
+    monkeypatch.setattr(cli, "_selected_sites", lambda *a, **kw: {"manaus": {"alt_m": 60.0, "lat": -3.1}})
+    monkeypatch.setattr(cli.io, "read_site_table", lambda *a, **kw: cli.io.SiteTable(frame=raw))
+
+    args = build_parser().parse_args(
+        ["validate-data", "--input", "custom.xlsx", "--output", str(tmp_path), "--site", "manaus", "--compute-eto"]
+    )
+    cli.cmd_validate_data(args)
+    report = pd.read_csv(tmp_path / "manaus_data_quality.csv")
+    pm = report[(report["stage"] == "computed_et0") & (report["variable"] == "et_penman_monteith")].iloc[0]
+    assert pm["status"] == "available"
+    assert pm["valid_days"] == 2
 
 
 @pytest.mark.parametrize("dry_run", [True, False])

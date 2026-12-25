@@ -59,3 +59,16 @@ def test_write_feasibility_reports_creates_files(tmp_path) -> None:
     assert "Computable" in md_path.read_text(encoding="utf-8")
     assert (tmp_path / "manaus_method_feasibility.html").exists()
     assert "Newsreader" in (tmp_path / "manaus_method_feasibility.html").read_text(encoding="utf-8")
+
+
+def test_build_feasibility_from_compute_preserves_reference_and_skips_pm_without_humidity() -> None:
+    df = _sample_weather()
+    full = feasibility.build_feasibility_from_compute(df, {"alt_m": 60.0})
+    pm_full = full.loc[full["method_name"] == "Penman-Monteith FAO-56"].iloc[0]
+    assert pm_full["status"] == "reference"
+
+    no_rh = df.drop(columns=["rh_mean_pct"])
+    missing = feasibility.build_feasibility_from_compute(no_rh, {"alt_m": 60.0})
+    pm_missing = missing.loc[missing["method_name"] == "Penman-Monteith FAO-56"].iloc[0]
+    assert pm_missing["status"] == "missing_inputs"
+    assert "rh_mean_pct" in pm_missing["reason"]

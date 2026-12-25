@@ -81,8 +81,11 @@ def _temperature_range_power(temp_range: np.ndarray, exponent: float) -> np.ndar
     range_values = np.asarray(temp_range, dtype=float)
     if range_values.ndim == 0:
         value = float(range_values)
+        if np.isnan(value):
+            return np.asarray(np.nan)
         return np.asarray(value**exponent if value > 0.0 else 0.0)
     powered = np.zeros(range_values.shape, dtype=float)
+    powered[np.isnan(range_values)] = np.nan
     positive = range_values > 0.0
     powered[positive] = np.power(range_values[positive], exponent)
     return powered
@@ -212,7 +215,7 @@ def turc(
     result = coefficient * (t / (t + 15)) * (rs_cal_cm2_day + 50)
     if rh_mean_pct is not None:
         rh = as_array(rh_mean_pct)
-        correction = np.where(rh < 50, 1 + (50 - rh) / 70, 1.0)
+        correction = np.where(np.isnan(rh), np.nan, np.where(rh < 50, 1 + (50 - rh) / 70, 1.0))
         result = result * correction
     inputs = (
         (t_mean_c, rs_mj_m2_day) if rh_mean_pct is None else (t_mean_c, rs_mj_m2_day, rh_mean_pct)

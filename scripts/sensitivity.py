@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import matplotlib
@@ -18,7 +18,7 @@ from .derived_meteo import (
     wind_speed_at_2m,
 )
 from .fao56 import penman_monteith_fao56
-from .feasibility import METHOD_REQUIRED_COLUMNS
+from .feasibility import METHOD_REQUIRED_COLUMNS, _humidity_available
 from .figure_style import PALETTE, apply_figure_style, style_axis
 
 matplotlib.use("Agg")
@@ -259,7 +259,12 @@ def run_penman_monteith_relative_sensitivity(
             "Relative perturbation must be a percentage strictly between 0 and 100."
         )
 
-    _require_relative_inputs(df)
+    _require_method_inputs(
+        df,
+        "penman_monteith",
+        extra_required=("date",),
+        label="Penman-Monteith relative sensitivity",
+    )
     baseline_state = _penman_monteith_state(df, site_meta)
     baseline = _evaluate_penman_monteith(baseline_state)
     parsed_dates = pd.to_datetime(df["date"], errors="coerce")
@@ -314,28 +319,6 @@ def write_relative_sensitivity_table(table: pd.DataFrame, table_path: Path) -> N
     table.to_csv(table_path, index=False)
 
 
-def _require_relative_inputs(df: pd.DataFrame) -> None:
-    missing = [
-        column
-        for column in ("date", "tmed_c", "rad_net_mj_m2_d", "wind_mean_ms")
-        if column not in df.columns
-    ]
-    has_humidity = "rh_mean_pct" in df.columns or {
-        "tmin_c",
-        "tmax_c",
-        "rh_min_pct",
-        "rh_max_pct",
-    } <= set(df.columns)
-    if not has_humidity:
-        missing.append("rh_mean_pct or tmin_c/tmax_c/rh_min_pct/rh_max_pct")
-    if missing:
-        joined = ", ".join(missing)
-        raise ValueError(
-            "Cannot run Penman-Monteith relative sensitivity: "
-            f"missing required column(s): {joined}"
-        )
-
-
 @dataclass(frozen=True)
 class _PenmanMonteithState:
     t: pd.Series
@@ -366,7 +349,7 @@ def _penman_monteith_state(df: pd.DataFrame, site_meta: dict) -> _PenmanMonteith
 
 
 def _evaluate_penman_monteith(state: _PenmanMonteithState) -> pd.Series:
-    result = penman_monteith_fao56(
+    return penman_monteith_fao56(
         t_mean_c=state.t,
         rn_mj_m2_day=state.rn,
         g_mj_m2_day=0.0,
@@ -376,9 +359,6 @@ def _evaluate_penman_monteith(state: _PenmanMonteithState) -> pd.Series:
         delta_kpa_c=state.delta,
         gamma_kpa_c=state.gamma,
     )
-    if isinstance(result, pd.Series):
-        return result
-    return pd.Series(np.asarray(result, dtype=float), index=state.t.index)
 
 
 def _perturb_penman_monteith(
@@ -389,53 +369,21 @@ def _perturb_penman_monteith(
         es_new = saturation_vapor_pressure_kpa(t_new)
         vpd = state.es - state.ea
         return _evaluate_penman_monteith(
-            _PenmanMonteithState(
+            replace(
+                state,
                 t=t_new,
-                rn=state.rn,
-                u2=state.u2,
                 es=es_new,
                 ea=es_new - vpd,
                 delta=vapor_pressure_slope_kpa_c(t_new),
-                gamma=state.gamma,
             )
         )
     if variable == "vapor_pressure_deficit":
         vpd_new = (state.es - state.ea) * factor
-        return _evaluate_penman_monteith(
-            _PenmanMonteithState(
-                t=state.t,
-                rn=state.rn,
-                u2=state.u2,
-                es=state.es,
-                ea=state.es - vpd_new,
-                delta=state.delta,
-                gamma=state.gamma,
-            )
-        )
+        return _evaluate_penman_monteith(replace(state, ea=state.es - vpd_new))
     if variable == "wind":
-        return _evaluate_penman_monteith(
-            _PenmanMonteithState(
-                t=state.t,
-                rn=state.rn,
-                u2=state.u2 * factor,
-                es=state.es,
-                ea=state.ea,
-                delta=state.delta,
-                gamma=state.gamma,
-            )
-        )
+        return _evaluate_penman_monteith(replace(state, u2=state.u2 * factor))
     if variable == "radiation":
-        return _evaluate_penman_monteith(
-            _PenmanMonteithState(
-                t=state.t,
-                rn=state.rn * factor,
-                u2=state.u2,
-                es=state.es,
-                ea=state.ea,
-                delta=state.delta,
-                gamma=state.gamma,
-            )
-        )
+        return _evaluate_penman_monteith(replace(state, rn=state.rn * factor))
     known = ", ".join(driver.variable for driver in RELATIVE_SENSITIVITY_DRIVERS)
     raise ValueError(f"Unknown relative sensitivity variable '{variable}'. Expected: {known}")
 
@@ -471,20 +419,18 @@ def _summarize_coefficient(
     )
 
 
-def _require_method_inputs(df: pd.DataFrame, method: str) -> None:
-    required = METHOD_REQUIRED_COLUMNS.get(method, [])
+def _require_method_inputs(
+    df: pd.DataFrame,
+    method: str,
+    *,
+    extra_required: tuple[str, ...] = (),
+    label: str | None = None,
+) -> None:
+    required = [*extra_required, *METHOD_REQUIRED_COLUMNS.get(method, [])]
     missing = [column for column in required if column not in df.columns]
-    if method == "penman_monteith":
-        has_humidity = "rh_mean_pct" in df.columns or {
-            "tmin_c",
-            "tmax_c",
-            "rh_min_pct",
-            "rh_max_pct",
-        } <= set(df.columns)
-        if not has_humidity:
-            missing.append("rh_mean_pct or tmin_c/tmax_c/rh_min_pct/rh_max_pct")
+    if method == "penman_monteith" and not _humidity_available(df):
+        missing.append("rh_mean_pct or tmin_c/tmax_c/rh_min_pct/rh_max_pct")
     if missing:
         joined = ", ".join(missing)
-        raise ValueError(
-            f"Cannot run sensitivity for method '{method}': missing required column(s): {joined}"
-        )
+        context = label or f"sensitivity for method '{method}'"
+        raise ValueError(f"Cannot run {context}: missing required column(s): {joined}")

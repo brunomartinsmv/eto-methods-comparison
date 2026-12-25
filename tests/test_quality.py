@@ -233,3 +233,21 @@ def test_write_quality_report_creates_csv(tmp_path: Path) -> None:
 
     assert output == tmp_path / "manaus_data_quality.csv"
     assert output.read_text().splitlines() == ["site,variable,row_count", "manaus,tmax_c,1"]
+
+
+def test_quality_report_flags_same_day_distinct_timestamps_as_duplicate_dates() -> None:
+    raw = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2024-01-01 00:00:00", "2024-01-01 12:00:00", "2024-01-02 00:00:00"]),
+            "tmed_c": [25.0, 26.0, 27.0],
+        }
+    )
+    cleaned = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2024-01-01", "2024-01-02"]),
+            "tmed_c": [25.5, 27.0],
+        }
+    )
+    report = build_quality_report(site="manaus", raw_df=raw, cleaned_df=cleaned, year=2024)
+    row = report[(report["stage"] == "input") & (report["variable"] == "tmed_c")].iloc[0]
+    assert row["duplicate_dates"] == "2024-01-01"

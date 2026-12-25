@@ -252,3 +252,26 @@ def test_bias_by_eto_bin_summarizes_bias_across_reference_quantiles() -> None:
         "median_bias",
     }
     assert bins.loc[bins["eto_bin"] == 1, "mean_bias"].iloc[0] == 0.5
+
+
+def test_seasonal_error_metrics_preserves_all_nan_rainfall_month() -> None:
+    df = _sample_daily()
+    df.loc[df["date"].dt.month == 9, "rain_mm"] = np.nan
+    seasonal = seasonal_error_metrics(
+        df,
+        ref_col="et_penman_monteith",
+        method_cols=["et_test"],
+        rainfall_col="rain_mm",
+    )
+    sep = seasonal[(seasonal["period_type"] == "month") & (seasonal["period"] == "2024-09")].iloc[0]
+    assert np.isnan(sep["rain_mm"])
+    seasons = seasonal[seasonal["period_type"] == "rainfall_season"]
+    assert int(seasons["n"].sum()) == 6
+
+
+def test_bias_by_eto_bin_coerces_string_reference_column() -> None:
+    df = _sample_daily()
+    df["et_penman_monteith"] = df["et_penman_monteith"].astype(str)
+    bins = bias_by_eto_bin(df, ref_col="et_penman_monteith", method_cols=["et_test"], n_bins=4)
+    assert len(bins) == 4
+    assert bins.loc[bins["eto_bin"] == 1, "mean_bias"].iloc[0] == pytest.approx(0.5)

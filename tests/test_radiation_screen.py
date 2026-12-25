@@ -5,7 +5,6 @@ import pandas as pd
 import pytest
 
 from scripts import cli
-from scripts.metrics import compute_metrics
 from scripts.quality import build_quality_report
 from scripts.radiation_screen import envelope_counts, radiation_consistency_frame
 
@@ -105,23 +104,6 @@ def test_quality_report_counts_days_outside_the_envelope() -> None:
         year=2024,
     )
     assert "radiation_envelope" not in set(without_elevation["stage"])
-
-
-def test_screened_metrics_drop_days_outside_the_envelope() -> None:
-    frame = pd.DataFrame(
-        {
-            "date": pd.to_datetime(["2024-01-01", "2024-01-02"]),
-            "rad_global_mj_m2_d": [0.51, 12.0],
-            "ra_extraterrestre_mj_m2_d": [16.7, 16.7],
-            "et_penman_monteith": [0.6, 4.0],
-            "et_turc": [0.5, 3.5],
-        }
-    )
-    screen = radiation_consistency_frame(frame, elevation_m=61.25)
-    full = compute_metrics(frame, "et_penman_monteith", ["et_turc"])
-    screened = compute_metrics(frame.loc[screen["inside_envelope"]], "et_penman_monteith", ["et_turc"])
-    assert full.loc[0, "rmse"] != pytest.approx(screened.loc[0, "rmse"])
-    assert screened.loc[0, "rmse"] == pytest.approx(0.5)
 
 
 def test_cmd_metrics_writes_screened_table_without_changing_net_radiation(

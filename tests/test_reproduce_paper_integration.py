@@ -54,9 +54,7 @@ def isolated_pipeline_dirs(tmp_path: Path, monkeypatch):
     }
 
 
-def test_quickstart_runs_end_to_end_with_synthetic_fixture(
-    isolated_pipeline_dirs, monkeypatch
-) -> None:
+def test_quickstart_runs_end_to_end_with_synthetic_fixture(isolated_pipeline_dirs) -> None:
     dirs = isolated_pipeline_dirs
     xlsx_path = dirs["raw"] / "synthetic_evapo.xlsx"
     write_synthetic_evapo_xlsx(xlsx_path, sheet="Manaus", n_days=14)
@@ -79,6 +77,10 @@ def test_quickstart_runs_end_to_end_with_synthetic_fixture(
     assert (dirs["reports"] / "manaus_method_feasibility.html").exists()
     assert (dirs["reports"] / "manaus_report.html").exists()
     assert (dirs["outputs"] / "index.html").exists()
+
+    report_md = (dirs["reports"] / "manaus_report.md").read_text(encoding="utf-8")
+    assert "| 14 | 14 |" in report_md
+    assert "366" not in report_md
 
     figures = list((dirs["figures"] / "manaus").glob("*.png"))
     assert figures, "expected figures for manaus"
