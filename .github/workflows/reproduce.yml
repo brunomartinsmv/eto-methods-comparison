@@ -5,6 +5,13 @@ on:
     branches: ["main"]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: reproduce-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     name: Lint, test, and reproduce (Python ${{ matrix.python-version }})
@@ -24,23 +31,64 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+          cache-suffix: py${{ matrix.python-version }}
 
       - name: Install project and development dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+        run: uv pip install --system -e ".[dev]" pytest-xdist
 
       - name: Lint active Python source
+        if: matrix.python-version == '3.12'
         run: python -m ruff check .
 
-      - name: Run tests (including golden-file table hashes)
-        run: python -m pytest
-
-      - name: Run paper reproduction when raw data is available
+      # On Python 3.12, run quickstart in an isolated copy in RUNNER_TEMP so it overlaps
+      # cleanly with pytest-xdist on the 4-vCPU runner without touching golden outputs/.
+      - name: Run tests and canonical reproduction in parallel
+        if: matrix.python-version == '3.12'
         run: |
+          set -uo pipefail
+          pytest_log="$(mktemp)"
+          qs_log="$(mktemp)"
+
+          python -m pytest -n 2 --dist worksteal >"$pytest_log" 2>&1 &
+          pid_pytest=$!
+
+          pid_qs=""
           if [ -f data/raw/Evapo.xlsx ]; then
-            python -m scripts.cli quickstart --year 2024
+            qs_dir="$RUNNER_TEMP/eto-quickstart"
+            rm -rf "$qs_dir"
+            cp -a . "$qs_dir"
+            (cd "$qs_dir" && python -m scripts.cli quickstart --year 2024) >"$qs_log" 2>&1 &
+            pid_qs=$!
           else
-            echo "Skipping quickstart: data/raw/Evapo.xlsx is not available in this checkout."
+            echo "Skipping quickstart: data/raw/Evapo.xlsx is not available in this checkout." >"$qs_log"
           fi
+
+          rc_pytest=0
+          wait "$pid_pytest" || rc_pytest=$?
+          rc_qs=0
+          if [ -n "$pid_qs" ]; then
+            wait "$pid_qs" || rc_qs=$?
+          fi
+
+          echo "::group::Pytest output (rc=$rc_pytest)"
+          cat "$pytest_log"
+          echo "::endgroup::"
+          echo "::group::Quickstart output (rc=$rc_qs)"
+          cat "$qs_log"
+          echo "::endgroup::"
+          rm -f "$pytest_log" "$qs_log"
+
+          if [ "$rc_pytest" -ne 0 ] || [ "$rc_qs" -ne 0 ]; then
+            echo "::error::Validation failed (pytest=$rc_pytest, quickstart=$rc_qs)."
+            exit 1
+          fi
+
+      - name: Run tests (including golden-file table hashes)
+        if: matrix.python-version != '3.12'
+        run: python -m pytest -n auto --dist worksteal
