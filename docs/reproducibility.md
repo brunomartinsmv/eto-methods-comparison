@@ -140,14 +140,14 @@ O CI executa lint, testes e o pipeline principal quando `data/raw/Evapo.xlsx` es
 ## Citacao / Citation
 
 **PT**
-Use `CITATION.cff` ou a secao "How to Cite" do `README.md` para citar o repositorio. O DOI arquivado no Zenodo e `10.5281/zenodo.21341983`.
+Use `CITATION.cff` ou a secao "How to Cite" do `README.md` para citar o repositorio. O DOI de conceito no Zenodo e `10.5281/zenodo.18615049` (sempre aponta para a release mais recente; a `v2.3.0` corresponde a `10.5281/zenodo.25610770`).
 
-Novas versoes GitHub sao publicadas no Zenodo pelo workflow `.github/workflows/zenodo-publish.yml` (requer o secret `ZENODO_ACCESS_TOKEN`) ou manualmente com `python -m scripts.publish_zenodo_release --tag vX.Y.Z`. Apos publicar, atualize o DOI de versao em `README.md`, `CITATION.cff` e esta secao.
+Novas releases do GitHub sao arquivadas automaticamente no Zenodo pela integracao nativa GitHub-Zenodo usando os metadados de `.zenodo.json`. Para um envio manual pontual, `python -m scripts.publish_zenodo_release --tag vX.Y.Z` continua disponivel.
 
 **EN**
-Use `CITATION.cff` or the "How to Cite" section in `README.md` to cite the repository. The archived Zenodo DOI is `10.5281/zenodo.21341983`.
+Use `CITATION.cff` or the "How to Cite" section in `README.md` to cite the repository. The Zenodo concept DOI is `10.5281/zenodo.18615049` (always resolves to the latest release; `v2.3.0` is `10.5281/zenodo.25610770`).
 
-New GitHub releases are archived on Zenodo via `.github/workflows/zenodo-publish.yml` (requires the `ZENODO_ACCESS_TOKEN` secret) or manually with `python -m scripts.publish_zenodo_release --tag vX.Y.Z`. After publishing, update the version DOI in `README.md`, `CITATION.cff`, and this section.
+New GitHub releases are archived automatically on Zenodo through the native GitHub-Zenodo integration using the metadata in `.zenodo.json`. For an ad-hoc manual upload, `python -m scripts.publish_zenodo_release --tag vX.Y.Z` remains available.
 
 ## Padrao de nomes / Naming standard
 - Resultados diarios: `data/cleaned/{site}_daily.csv`

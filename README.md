@@ -1,6 +1,6 @@
 # Reference Evapotranspiration (ETo) Methods Comparison
 
-[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21341983-blue)](https://doi.org/10.5281/zenodo.21341983)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.18615049-blue)](https://doi.org/10.5281/zenodo.18615049)
 [![CI](https://github.com/brunomartinsmv/eto-methods-comparison/actions/workflows/reproduce.yml/badge.svg)](https://github.com/brunomartinsmv/eto-methods-comparison/actions/workflows/reproduce.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Cite this repository](https://img.shields.io/badge/citation-CITATION.cff-blue.svg)](CITATION.cff)
@@ -532,9 +532,9 @@ For a documentation map, start with [`docs/README.md`](docs/README.md). For vers
 
 If you use this repository or its outputs in academic work, please cite:
 
-> Vieira, B. M. M. (2026). *Reference Evapotranspiration (ETo) Methods Comparison* (Version 2.3.0) [Software]. Universidade Federal do Mato Grosso. https://doi.org/10.5281/zenodo.21341983
+> Vieira, B. M. M. (2026). *Reference Evapotranspiration (ETo) Methods Comparison* (Version 2.3.0) [Software]. Universidade Federal do Mato Grosso. https://doi.org/10.5281/zenodo.18615049
 
-**DOI:** https://doi.org/10.5281/zenodo.21341983
+**DOI:** https://doi.org/10.5281/zenodo.18615049 (concept DOI, always resolves to the latest Zenodo release)
 
 The repository also includes [`CITATION.cff`](CITATION.cff), which GitHub can use to generate citation formats automatically. Add the arXiv DOI to `CITATION.cff` and this section after the preprint is available.
 
@@ -547,7 +547,7 @@ The repository also includes [`CITATION.cff`](CITATION.cff), which GitHub can us
   version = {2.3.0},
   howpublished = {Software and analysis outputs},
   institution = {Universidade Federal do Mato Grosso},
-  doi = {10.5281/zenodo.21341983},
+  doi = {10.5281/zenodo.18615049},
   url = {https://github.com/brunomartinsmv/eto-methods-comparison}
 }
 ```
